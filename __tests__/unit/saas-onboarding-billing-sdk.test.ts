@@ -32,6 +32,8 @@ import { clearStoreCache, getStore } from '../../src/lib/store';
 import {
   decideApprovalService,
   demoAuthContext,
+  getPlatformOverviewService,
+  searchEvidenceBundlesService,
   startRunService,
 } from '../../src/lib/services/platform';
 
@@ -249,6 +251,51 @@ describe('Real SaaS Onboarding, Team RBAC, Stripe Webhook Billing, BYOK GitHub W
     expect(sealed.verification.valid).toBe(true);
     expect(client.getRecordedDecisions().length).toBe(2);
     expect(client.getRecordedToolCalls().length).toBe(2);
+  });
+
+  it('isolates overview runs and evidence bundles strictly per Self-Serve SaaS organization', async () => {
+    const defaultCtx = demoAuthContext();
+    await startRunService(defaultCtx, 'agent_security_pr_auditor', {
+      fixture: 'sqli',
+      resource: 'org-approved/payments-api',
+      prNumber: 77,
+    });
+
+    const onboarding = await registerOrganizationAndAdminUser({
+      name: 'Clara Nunes',
+      email: 'clara@tenant-isolado.pt',
+      password: 'TenantIsoPassword!2026',
+      organizationName: 'Tenant Isolado S.A.',
+      planTier: 'growth',
+    });
+
+    const store = await getStore();
+    const tenantWorkspaces = await store.listWorkspaces(onboarding.organization.id);
+    const tenantCtx = {
+      userId: onboarding.user.id,
+      email: onboarding.user.email,
+      organizationId: onboarding.organization.id,
+      workspaceIds: tenantWorkspaces.map((w) => w.id),
+      role: 'admin' as const,
+    };
+
+    const overviewBefore = await getPlatformOverviewService(tenantCtx);
+    expect(overviewBefore.metrics.totalRuns).toBe(0);
+    expect(overviewBefore.metrics.totalAgents).toBe(1);
+    expect(await searchEvidenceBundlesService(tenantCtx)).toHaveLength(0);
+
+    const tenantRun = await startRunService(tenantCtx, onboarding.agentId, {
+      fixture: 'sqli',
+      resource: 'org-approved/payments-api',
+      prNumber: 88,
+    });
+    expect(tenantRun.run.agentId).toBe(onboarding.agentId);
+
+    const overviewAfter = await getPlatformOverviewService(tenantCtx);
+    expect(overviewAfter.metrics.totalRuns).toBe(1);
+    const tenantEvidence = await searchEvidenceBundlesService(tenantCtx);
+    expect(tenantEvidence).toHaveLength(1);
+    expect(tenantEvidence[0].runId).toBe(tenantRun.run.id);
   });
 });
 

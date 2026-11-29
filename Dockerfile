@@ -10,20 +10,16 @@ COPY prisma ./prisma/
 RUN npm install --no-audit --no-fund && npx prisma generate
 
 FROM base AS builder
-ENV AUTH_SECRET="aiforge-cloudrun-prod-auth-secret-9f4e2a8c1b7d3e6f5a0c9b8d7e6f5a4b"
-ENV NEXTAUTH_SECRET="aiforge-cloudrun-prod-auth-secret-9f4e2a8c1b7d3e6f5a0c9b8d7e6f5a4b"
-ENV AI_FORGE_MASTER_ENCRYPTION_KEY="aiforge-cloudrun-master-vault-key-32bytes-aes256gcm-v1"
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+RUN AUTH_SECRET="build-only-ephemeral-secret-not-persisted-32b" \
+    NEXTAUTH_SECRET="build-only-ephemeral-secret-not-persisted-32b" \
+    AI_FORGE_MASTER_ENCRYPTION_KEY="build-only-ephemeral-key-not-persisted-32b" \
+    npm run build
 
 FROM base AS runner
 ENV NODE_ENV=production
 ENV AI_FORGE_STORE=file
-ENV AI_FORGE_ALLOW_DEMO_AUTH=1
-ENV AUTH_SECRET="aiforge-cloudrun-prod-auth-secret-9f4e2a8c1b7d3e6f5a0c9b8d7e6f5a4b"
-ENV NEXTAUTH_SECRET="aiforge-cloudrun-prod-auth-secret-9f4e2a8c1b7d3e6f5a0c9b8d7e6f5a4b"
-ENV AI_FORGE_MASTER_ENCRYPTION_KEY="aiforge-cloudrun-master-vault-key-32bytes-aes256gcm-v1"
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 

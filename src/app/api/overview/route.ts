@@ -17,9 +17,10 @@ export async function GET() {
     const overview = await getPlatformOverviewService(ctx);
     return NextResponse.json(overview);
   } catch (e) {
+    const message = e instanceof Error ? e.message : 'Failed to load overview';
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Failed to load overview' },
-      { status: 500 }
+      { error: message },
+      { status: message.startsWith('Unauthorized') ? 401 : 500 }
     );
   }
 }

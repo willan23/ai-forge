@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 type ScenarioOption = {
   id: 'sqli' | 'injection' | 'out-of-scope' | 'budget-exceeded' | 'scope-merge' | 'write-approval' | 'safe';
@@ -159,6 +160,7 @@ interface PlatformOverview {
 }
 
 export default function OverviewPage() {
+  const router = useRouter();
   const [running, setRunning] = useState(false);
   const [selectedScenario, setSelectedScenario] = useState<ScenarioOption['id']>('sqli');
   const [overview, setOverview] = useState<PlatformOverview | null>(null);
@@ -179,7 +181,13 @@ export default function OverviewPage() {
 
   useEffect(() => {
     fetch('/api/overview')
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (res.status === 401) {
+          router.replace('/login');
+          return null;
+        }
+        return res.ok ? res.json() : null;
+      })
       .then((data) => {
         if (data) setOverview(data);
         const cached = sessionStorage.getItem('ai-forge:last-audit');
@@ -191,8 +199,8 @@ export default function OverviewPage() {
           }
         }
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => { });
+  }, [router]);
 
   async function runSecurityAudit(scenarioOverride?: ScenarioOption['id']) {
     const scenario = scenarioOverride ?? selectedScenario;
@@ -233,7 +241,7 @@ export default function OverviewPage() {
               Hardened Security Posture · REM-01..REM-06 Enforced
             </span>
             <span className="badge">
-              Store: {result?.storeMode ?? overview?.storeMode ?? 'memory'}
+              Store: {result?.storeMode ?? overview?.storeMode ?? 'file-durable'}
             </span>
             {overview?.currentActor && (
               <span className="badge info">
@@ -483,13 +491,12 @@ export default function OverviewPage() {
               <div className="panel-header">
                 <h2>Trust Narrative &amp; Hashes da Run</h2>
                 <span
-                  className={`badge ${
-                    result.status === 'succeeded'
-                      ? 'trust'
-                      : result.status === 'blocked'
-                        ? 'danger'
-                        : 'warn'
-                  }`}
+                  className={`badge ${result.status === 'succeeded'
+                    ? 'trust'
+                    : result.status === 'blocked'
+                      ? 'danger'
+                      : 'warn'
+                    }`}
                 >
                   {result.status}
                 </span>
@@ -577,13 +584,12 @@ export default function OverviewPage() {
                 {result.events.map((e) => (
                   <li key={e.sequence}>
                     <span
-                      className={`dot ${
-                        e.type.includes('fail') || e.type.includes('block') || e.type.includes('refused')
-                          ? 'danger'
-                          : e.type.includes('approval') || e.type.includes('neutralized')
-                            ? 'warn'
-                            : ''
-                      }`}
+                      className={`dot ${e.type.includes('fail') || e.type.includes('block') || e.type.includes('refused')
+                        ? 'danger'
+                        : e.type.includes('approval') || e.type.includes('neutralized')
+                          ? 'warn'
+                          : ''
+                        }`}
                     />
                     <div>
                       <strong>{e.type}</strong>
@@ -618,13 +624,12 @@ export default function OverviewPage() {
                     <td className="mono">{d.resource ?? result.resource ?? 'org-approved/payments-api'}</td>
                     <td>
                       <span
-                        className={`badge ${
-                          d.decision === 'allow'
-                            ? 'trust'
-                            : d.decision === 'approval_required'
-                              ? 'warn'
-                              : 'danger'
-                        }`}
+                        className={`badge ${d.decision === 'allow'
+                          ? 'trust'
+                          : d.decision === 'approval_required'
+                            ? 'warn'
+                            : 'danger'
+                          }`}
                       >
                         {d.decision}
                       </span>
@@ -687,13 +692,12 @@ export default function OverviewPage() {
                   <td className="mono">{env.environment}</td>
                   <td>
                     <span
-                      className={`badge ${
-                        env.environment === 'production'
-                          ? 'danger'
-                          : env.environment === 'staging'
-                            ? 'warn'
-                            : 'trust'
-                      }`}
+                      className={`badge ${env.environment === 'production'
+                        ? 'danger'
+                        : env.environment === 'staging'
+                          ? 'warn'
+                          : 'trust'
+                        }`}
                     >
                       {env.riskLevel}
                     </span>

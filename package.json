@@ -18,11 +18,11 @@
   },
   "dependencies": {
     "@prisma/client": "^6.16.1",
-    "next": "16.3.5",
+    "next": "16.4.6",
     "next-auth": "^4.24.15",
     "react": "19.2.8",
     "react-dom": "19.2.8",
-    "zod": "^4.6.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
@@ -30,10 +30,16 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.5",
+    "eslint-config-next": "16.4.6",
     "prisma": "^6.16.1",
     "tsx": "^4.20.5",
     "typescript": "^5",
     "vitest": "^3.2.4"
+  },
+  "overrides": {
+    "deepmerge-ts": "^8.0.2",
+    "effect": "^3.22.5",
+    "sharp": "^0.35.6",
+    "source-map-js": "^1.2.4"
   }
 }

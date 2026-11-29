@@ -43,7 +43,7 @@ interface TeamMemberItem {
 
 export default function SaasSettingsPage() {
   const [config, setConfig] = useState<TenantSettingsResponse | null>(null);
-  const [orgName, setOrgName] = useState('Acme Enterprise Security');
+  const [orgName, setOrgName] = useState('WGF Enterprise Security');
   const [planTier, setPlanTier] = useState<'starter' | 'growth' | 'enterprise'>('enterprise');
 
   // BYOK Secret inputs
@@ -386,7 +386,7 @@ export default function SaasSettingsPage() {
               <input
                 value={orgName}
                 onChange={(e) => setOrgName(e.target.value)}
-                placeholder="Acme Enterprise Security"
+                placeholder="WGF Enterprise Security"
               />
             </label>
 

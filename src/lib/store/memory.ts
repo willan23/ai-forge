@@ -638,11 +638,12 @@ export class MemoryStore implements ForgeStore {
     };
     d.orgs.set(org.id, org);
 
+    const now = new Date().toISOString();
     const demo = getDemoAgent();
     const { lockfile, releaseDigest, manifestDigest, policyDigest } = buildLockfile({
       manifest: demo.manifest,
       policySource: demo.policySource,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     });
 
     const devWs: StoredWorkspace = {
@@ -692,7 +693,6 @@ export class MemoryStore implements ForgeStore {
       });
     }
 
-    const now = new Date().toISOString();
     const agentId = `agent_security_pr_auditor_${input.slug}`;
     const agent: StoredAgent = {
       id: agentId,
@@ -732,7 +732,7 @@ export class MemoryStore implements ForgeStore {
       agentId: agent.id,
       commitId,
       version: demo.manifest.metadata.version,
-      releaseDigest: `${releaseDigest.slice(0, 56)}${input.slug.slice(0, 8).padEnd(8, '0')}`,
+      releaseDigest,
       status: 'published',
       lockfileJson: lockfile,
       policyDigest,

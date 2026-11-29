@@ -1,4 +1,4 @@
-import { getStore } from '../store';
+import { getStore, resolveEffectiveStoreMode } from '../store';
 import { validateManifest } from '../domain/manifest/validate';
 import { computeDigest } from '../domain/manifest/digest';
 import { computeManifestDiff } from '../domain/manifest/diff';
@@ -876,8 +876,9 @@ export async function getPlatformOverviewService(ctx: AuthContext) {
   await store.ensureSeed();
 
   const workspaces = await store.listWorkspaces(ctx.organizationId);
+  const wsIds = new Set(workspaces.map((w) => w.id));
   const agents = await listAgentsService(ctx);
-  const allRuns = await store.listAllRuns();
+  const allRuns = (await store.listAllRuns()).filter((r) => wsIds.has(r.workspaceId));
   const approvals = await store.listApprovals(ctx.organizationId);
   const auditLogs = await store.listAuditLogs(ctx.organizationId, 20);
 
@@ -916,10 +917,7 @@ export async function getPlatformOverviewService(ctx: AuthContext) {
   const signingKey = getSigningPublicKeyInfo();
 
   return {
-    storeMode:
-      store.mode === 'memory' && process.env.AI_FORGE_STORE !== 'memory' && !process.env.VITEST
-        ? 'file-durable'
-        : store.mode,
+    storeMode: resolveEffectiveStoreMode(store.mode),
     currentActor: {
       userId: ctx.userId === 'user_admin_demo' ? 'ciso@wgf.security' : ctx.userId,
       role: ctx.role,
@@ -1001,9 +999,9 @@ export async function searchEvidenceBundlesService(
   const store = await getStore();
   await store.ensureSeed();
 
-  const runs = await store.listAllRuns();
   const agents = await listAgentsService(ctx);
   const agentMap = new Map(agents.map((a) => [a.id, a]));
+  const runs = (await store.listAllRuns()).filter((r) => agentMap.has(r.agentId));
 
   const items = await Promise.all(
     runs
@@ -1088,10 +1086,13 @@ export async function executeLiveRepositoryAuditService(
   }
 ) {
   assertPermission(ctx, 'run:execute');
-  const agentId = input.agentId ?? 'agent_security_pr_auditor';
-  const agent = await getAgentService(ctx, agentId);
+  const tenantAgents = await listAgentsService(ctx);
+  const agent = input.agentId
+    ? await getAgentService(ctx, input.agentId)
+    : tenantAgents.find((a) => a.slug === 'security-pr-auditor') ?? tenantAgents[0] ?? null;
   if (!agent) throw new Error('Agent not found');
   if (agent.killSwitch) throw new Error('kill_switch_active');
+  const agentId = agent.id;
 
   const store = await getStore();
   const releases = await store.listReleases(agentId);
@@ -1677,7 +1678,7 @@ export async function getSystemHealthService() {
     status: 'healthy',
     timestamp: new Date().toISOString(),
     store: {
-      mode: store.mode,
+      mode: resolveEffectiveStoreMode(store.mode),
       durableDiskPersistence: process.env.AI_FORGE_STORE !== 'memory',
     },
     crypto: {

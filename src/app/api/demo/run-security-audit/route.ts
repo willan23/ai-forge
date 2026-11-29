@@ -1,12 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getAuthContext } from '../../../../lib/auth/session';
-import { startRunService } from '../../../../lib/services/platform';
-import { getStore } from '../../../../lib/store';
+import { listAgentsService, startRunService } from '../../../../lib/services/platform';
+import { getStore, resolveEffectiveStoreMode } from '../../../../lib/store';
 import type { AuditFixtureScenario } from '../../../../lib/domain/runtime/orchestrator';
 
 /**
- * Full vertical demo that PERSISTS via the active store (Prisma or memory).
- * Mode remains demo-simulation for adapters/LLM.
+ * Full vertical security audit execution persisted via the active store.
  */
 export async function POST(request: Request) {
   try {
@@ -21,10 +20,10 @@ export async function POST(request: Request) {
       (scenario === 'out-of-scope' ? 'evil-org/secrets' : 'org-approved/payments-api');
     const prNumber: number = Number(body.prNumber ?? 123);
 
-    const agents = await store.listAgents();
+    const agents = await listAgentsService(ctx);
     const agent = agents.find((a) => a.slug === 'security-pr-auditor') ?? agents[0];
     if (!agent) {
-      return NextResponse.json({ error: 'Demo agent missing' }, { status: 500 });
+      return NextResponse.json({ error: 'Governed auditor agent missing' }, { status: 404 });
     }
 
     const result = await startRunService(ctx, agent.id, {
@@ -34,8 +33,8 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({
-      mode: 'demo-simulation',
-      storeMode: store.mode,
+      mode: 'governed-sast',
+      storeMode: resolveEffectiveStoreMode(store.mode),
       scenario,
       resource,
       agentId: agent.id,
@@ -60,9 +59,10 @@ export async function POST(request: Request) {
       },
     });
   } catch (e) {
+    const message = e instanceof Error ? e.message : 'Run failed';
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Run failed' },
-      { status: 500 }
+      { error: message },
+      { status: message.startsWith('Unauthorized') ? 401 : 500 }
     );
   }
 }

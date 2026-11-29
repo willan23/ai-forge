@@ -61,6 +61,7 @@ let cachedRawSecretUsed: string | null = null;
 
 function getMasterKey(): Buffer {
   const configured =
+    process.env.AI_FORGE_MASTER_ENCRYPTION_KEY ??
     process.env.AI_FORGE_VAULT_KEY ??
     process.env.AUTH_SECRET ??
     process.env.NEXTAUTH_SECRET;
@@ -168,7 +169,7 @@ export function getTenantSaasConfig(organizationId: string): TenantSaasConfig {
 
   const initial: TenantSaasConfig = {
     organizationId,
-    organizationName: 'Acme Enterprise Security',
+    organizationName: 'WGF Enterprise Security',
     planTier: 'enterprise',
     monthlyRunQuota: 10_000,
     secrets: {},

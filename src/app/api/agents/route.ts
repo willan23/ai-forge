@@ -6,7 +6,7 @@ import {
   listWorkspacesService,
 } from '../../../lib/services/platform';
 import { computeDigest } from '../../../lib/domain/manifest/digest';
-import { getStore } from '../../../lib/store';
+import { getStore, resolveEffectiveStoreMode } from '../../../lib/store';
 
 export async function GET(request: Request) {
   try {
@@ -41,14 +41,14 @@ export async function GET(request: Request) {
           lastReleaseVersion: last?.version ?? null,
           lastReleaseStatus: last?.status ?? null,
           runCount: runs.length,
-          storeMode: store.mode,
+          storeMode: resolveEffectiveStoreMode(store.mode),
         };
       })
     );
     return NextResponse.json({
       agents: enriched,
       workspaces,
-      storeMode: store.mode,
+      storeMode: resolveEffectiveStoreMode(store.mode),
     });
   } catch (e) {
     return NextResponse.json(

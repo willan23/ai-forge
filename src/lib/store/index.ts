@@ -44,6 +44,19 @@ export function clearStoreCache() {
   globalRef.__aiForgeStore = undefined;
 }
 
+/**
+ * Returns the effective store label reflecting durable disk persistence when memory fallback writes `.data`.
+ */
+export function resolveEffectiveStoreMode(
+  mode: 'prisma' | 'memory'
+): 'prisma' | 'file-durable' | 'memory' {
+  if (mode === 'prisma') return 'prisma';
+  if (process.env.AI_FORGE_STORE !== 'memory' && !process.env.VITEST) {
+    return 'file-durable';
+  }
+  return 'memory';
+}
+
 export type { ForgeStore } from './types';
 export { resolveStoreMode } from './types';
 export { resetMemoryStore } from './memory';

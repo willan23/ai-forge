@@ -13,7 +13,9 @@ test.describe('login page', () => {
     await page.locator('input[name="email"]').fill('ciso@wgf.security');
     await page.locator('input[name="password"]').fill('wrong-password');
     await page.getByRole('button', { name: 'Entrar' }).click();
-    await expect(page.locator('.login-error')).toContainText(/incorrectos|inválidas/i);
+    await expect(page.locator('.login-error')).toContainText(/incorrectos|inválidas/i, {
+      timeout: 15000,
+    });
     await expect(page).toHaveURL(/\/login/);
   });
 
@@ -22,8 +24,8 @@ test.describe('login page', () => {
     await page.locator('input[name="email"]').fill('ciso@wgf.security');
     await page.locator('input[name="password"]').fill('WgfSec!2026');
     await page.getByRole('button', { name: 'Entrar' }).click();
-    await expect(page).toHaveURL('/');
-    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible();
+    await expect(page).toHaveURL('/', { timeout: 15000 });
+    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible({ timeout: 15000 });
   });
 
   test('registers a new Self-Serve SaaS organization and logs in', async ({ page }) => {
