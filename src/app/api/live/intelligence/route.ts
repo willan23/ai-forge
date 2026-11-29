@@ -1,10 +1,28 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getAuthContext } from '../../../../lib/auth/session';
 import { executeLiveIntelligenceSearchService } from '../../../../lib/services/platform';
 import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import {
+  assertCsrfOrigin,
+  resolveApiErrorStatus,
+  sanitizeApiError,
+} from '../../../../lib/security/http-guards';
+
+const LiveIntelligenceSchema = z
+  .object({
+    mode: z.enum(['search', 'browse', 'osv']).optional(),
+    query: z.string().max(256).optional(),
+    url: z.string().max(1024).optional(),
+    package: z.string().max(160).optional(),
+    version: z.string().max(64).optional(),
+    ecosystem: z.string().max(40).optional(),
+  })
+  .strict();
 
 export async function POST(request: Request) {
   try {
+    assertCsrfOrigin(request);
     const ctx = await getAuthContext();
     const rl = checkRateLimit(
       {
@@ -18,14 +36,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
     }
 
-    const body = (await request.json().catch(() => ({}))) as {
-      mode?: 'search' | 'browse' | 'osv';
-      query?: string;
-      url?: string;
-      package?: string;
-      version?: string;
-      ecosystem?: string;
-    };
+    const rawBody = await request.json().catch(() => ({}));
+    const body = LiveIntelligenceSchema.parse(rawBody);
 
     const result = await executeLiveIntelligenceSearchService(ctx, {
       mode: body.mode ?? 'search',
@@ -39,9 +51,8 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Live intelligence search failed' },
-      { status: 400 }
+      { error: sanitizeApiError(e, 'Live intelligence search failed') },
+      { status: resolveApiErrorStatus(e, 400) }
     );
   }
 }
-

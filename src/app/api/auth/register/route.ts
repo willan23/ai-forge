@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { registerOrganizationAndAdminUser } from '../../../../lib/auth/users';
 import { checkRateLimit } from '../../../../lib/security/rate-limit';
-import { assertCsrfOrigin, sanitizeApiError } from '../../../../lib/security/http-guards';
+import {
+  assertCsrfOrigin,
+  getTrustedClientIp,
+  sanitizeApiError,
+} from '../../../../lib/security/http-guards';
 
 const RegisterSchema = z
   .object({
@@ -10,17 +14,16 @@ const RegisterSchema = z
     email: z.string().email().max(180),
     password: z.string().min(8).max(128),
     organizationName: z.string().min(2).max(120),
-    planTier: z.enum(['starter', 'growth', 'enterprise']).optional(),
   })
   .strict();
 
 export async function POST(request: Request) {
   try {
     assertCsrfOrigin(request);
-    const forwardedFor = request.headers.get('x-forwarded-for') ?? 'local';
+    const clientIp = getTrustedClientIp(request);
     const rl = checkRateLimit(
       {
-        userId: forwardedFor.slice(0, 64),
+        userId: clientIp,
         organizationId: 'public_registration',
         endpoint: 'POST:/api/auth/register',
       },
@@ -31,10 +34,19 @@ export async function POST(request: Request) {
     }
 
     const body = RegisterSchema.parse(await request.json());
-    const result = await registerOrganizationAndAdminUser(body);
+    const result = await registerOrganizationAndAdminUser({
+      ...body,
+      planTier: 'starter',
+    });
 
     return NextResponse.json(result, { status: 201 });
   } catch (e) {
+    if (e instanceof Error && e.message === 'email_already_registered') {
+      return NextResponse.json(
+        { error: 'Unable to complete registration with provided details' },
+        { status: 400 }
+      );
+    }
     const msg = sanitizeApiError(e, 'registration_failed');
     const status = msg.startsWith('Forbidden') ? 403 : 400;
     return NextResponse.json({ error: msg }, { status });

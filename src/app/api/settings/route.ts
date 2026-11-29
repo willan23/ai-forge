@@ -10,7 +10,11 @@ import {
   dispatchGovernanceWebhookAlert,
 } from '../../../lib/security/vault';
 import { checkRateLimit } from '../../../lib/security/rate-limit';
-import { assertCsrfOrigin, sanitizeApiError } from '../../../lib/security/http-guards';
+import {
+  assertCsrfOrigin,
+  sanitizeApiError,
+} from '../../../lib/security/http-guards';
+import { verifySafeExternalUrlWithDns } from '../../../lib/adapters/capability/web-search-real';
 import { getStore } from '../../../lib/store';
 import { listAgentsService } from '../../../lib/services/platform';
 
@@ -20,7 +24,6 @@ const SettingsPostSchema = z
       .enum(['update_config', 'create_key', 'revoke_key', 'test_webhook'])
       .optional(),
     organizationName: z.string().min(1).max(128).optional(),
-    planTier: z.enum(['starter', 'growth', 'enterprise']).optional(),
     secrets: z
       .object({
         githubToken: z.string().max(512).optional(),
@@ -195,9 +198,20 @@ export async function POST(request: Request) {
       });
     }
 
+    if (body.secrets?.webhookUrl && body.secrets.webhookUrl.trim().length > 0) {
+      const dnsCheck = await verifySafeExternalUrlWithDns(body.secrets.webhookUrl.trim());
+      if (!dnsCheck.safe) {
+        return NextResponse.json(
+          {
+            error: `Invalid webhookUrl (${dnsCheck.reason}): must be a public HTTPS URL`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     updateTenantSaasConfig(ctx.organizationId, {
       organizationName: body.organizationName,
-      planTier: body.planTier,
       secrets: body.secrets,
     });
 
@@ -209,7 +223,6 @@ export async function POST(request: Request) {
       targetType: 'organization',
       targetId: ctx.organizationId,
       metadataJson: {
-        planTier: body.planTier,
         updatedSecretFields: Object.keys(body.secrets ?? {}).filter((k) =>
           Boolean(body.secrets?.[k as keyof typeof body.secrets])
         ),

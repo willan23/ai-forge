@@ -1,7 +1,20 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getAuthContext } from '../../../../lib/auth/session';
 import { getAgentService, setKillSwitchService } from '../../../../lib/services/platform';
 import { getStore } from '../../../../lib/store';
+import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import {
+  assertCsrfOrigin,
+  resolveApiErrorStatus,
+  sanitizeApiError,
+} from '../../../../lib/security/http-guards';
+
+const PatchAgentSchema = z
+  .object({
+    killSwitch: z.boolean(),
+  })
+  .strict();
 
 export async function GET(
   _request: Request,
@@ -10,6 +23,15 @@ export async function GET(
   try {
     const { agentId } = await params;
     const ctx = await getAuthContext();
+    const rl = checkRateLimit({
+      userId: ctx.userId,
+      organizationId: ctx.organizationId,
+      endpoint: 'GET:/api/agents/[agentId]',
+    });
+    if (!rl.allowed) {
+      return NextResponse.json({ error: 'rate_limit_exceeded' }, { status: 429 });
+    }
+
     const agent = await getAgentService(ctx, agentId);
     if (!agent) return NextResponse.json({ error: 'Not found' }, { status: 404 });
     const store = await getStore();
@@ -34,8 +56,8 @@ export async function GET(
     });
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Error' },
-      { status: 403 }
+      { error: sanitizeApiError(e, 'Failed to load agent') },
+      { status: resolveApiErrorStatus(e, 403) }
     );
   }
 }
@@ -45,18 +67,28 @@ export async function PATCH(
   { params }: { params: Promise<{ agentId: string }> }
 ) {
   try {
+    assertCsrfOrigin(request);
     const { agentId } = await params;
     const ctx = await getAuthContext();
-    const body = await request.json();
-    if (typeof body.killSwitch === 'boolean') {
-      const agent = await setKillSwitchService(ctx, agentId, body.killSwitch);
-      return NextResponse.json({ agent });
+    const rl = checkRateLimit(
+      {
+        userId: ctx.userId,
+        organizationId: ctx.organizationId,
+        endpoint: 'PATCH:/api/agents/[agentId]',
+      },
+      { windowMs: 60_000, maxRequests: 30 }
+    );
+    if (!rl.allowed) {
+      return NextResponse.json({ error: 'rate_limit_exceeded' }, { status: 429 });
     }
-    return NextResponse.json({ error: 'No supported fields' }, { status: 400 });
+
+    const body = PatchAgentSchema.parse(await request.json());
+    const agent = await setKillSwitchService(ctx, agentId, body.killSwitch);
+    return NextResponse.json({ agent });
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Error' },
-      { status: 400 }
+      { error: sanitizeApiError(e, 'Failed to update agent') },
+      { status: resolveApiErrorStatus(e, 400) }
     );
   }
 }

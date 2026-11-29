@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
-import { demoAuthContext } from '../../../../lib/auth/session';
+import { z } from 'zod';
+import { getStore } from '../../../../lib/store';
+import type { AuthContext } from '../../../../lib/auth/rbac';
 import {
   getDecryptedTenantSecret,
   verifyGitHubWebhookSignature,
@@ -10,13 +12,43 @@ import { executeLiveRepositoryAuditService } from '../../../../lib/services/plat
 
 const seenDeliveryIds = new Set<string>();
 
+const GitHubWebhookPayloadSchema = z
+  .object({
+    Zen: z.string().optional(),
+    zen: z.string().optional(),
+    hook_id: z.number().optional(),
+    action: z.string().max(64).optional(),
+    number: z.number().int().positive().optional(),
+    pull_request: z
+      .object({
+        number: z.number().int().positive().optional(),
+      })
+      .passthrough()
+      .optional(),
+    repository: z
+      .object({
+        full_name: z
+          .string()
+          .regex(/^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/)
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
 export async function POST(request: Request) {
   try {
-    const ctx = demoAuthContext();
+    const reqUrl = new URL(request.url);
+    const organizationId =
+      request.headers.get('x-aiforge-organization-id')?.trim() ||
+      reqUrl.searchParams.get('organizationId')?.trim() ||
+      'org_demo_wgf';
+
     const rl = checkRateLimit(
       {
         userId: 'github-webhook',
-        organizationId: ctx.organizationId,
+        organizationId,
         endpoint: 'POST:/api/webhooks/github',
       },
       { windowMs: 60_000, maxRequests: 30 }
@@ -26,12 +58,16 @@ export async function POST(request: Request) {
     }
 
     const rawBody = await request.text();
+    if (rawBody.length > 1_048_576) {
+      return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+    }
+
     const eventType = request.headers.get('x-github-event') ?? 'ping';
     const signature = request.headers.get('x-hub-signature-256');
     const deliveryId = request.headers.get('x-github-delivery');
 
     const secret =
-      getDecryptedTenantSecret(ctx.organizationId, 'githubWebhookSecret') ??
+      getDecryptedTenantSecret(organizationId, 'githubWebhookSecret') ??
       process.env.GITHUB_WEBHOOK_SECRET;
 
     // Fail-closed HMAC verification (ACH-03 / A45): require secret & valid X-Hub-Signature-256
@@ -53,9 +89,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // Anti-replay deduplication by X-GitHub-Delivery header
-    if (deliveryId) {
-      if (seenDeliveryIds.has(deliveryId)) {
+    // Anti-replay deduplication by X-GitHub-Delivery header scoped per tenant
+    const deliveryKey = deliveryId ? `${organizationId}:${deliveryId}` : null;
+    if (deliveryKey) {
+      if (seenDeliveryIds.has(deliveryKey)) {
         return NextResponse.json(
           { error: 'Duplicate webhook delivery (replay blocked)' },
           { status: 409 }
@@ -65,14 +102,21 @@ export async function POST(request: Request) {
         const oldest = seenDeliveryIds.values().next().value;
         if (oldest) seenDeliveryIds.delete(oldest);
       }
-      seenDeliveryIds.add(deliveryId);
+      seenDeliveryIds.add(deliveryKey);
     }
 
-    const payload = (rawBody ? JSON.parse(rawBody) : {}) as {
-      action?: string;
-      number?: number;
-      pull_request?: { number?: number };
-      repository?: { full_name?: string };
+    const parsedJson = rawBody ? JSON.parse(rawBody) : {};
+    const payload = GitHubWebhookPayloadSchema.parse(parsedJson);
+
+    const store = await getStore();
+    await store.ensureSeed();
+    const workspaces = await store.listWorkspaces(organizationId);
+    const ctx: AuthContext = {
+      userId: 'webhook:github',
+      email: 'github-webhook@aiforge.local',
+      organizationId,
+      workspaceIds: workspaces.map((w) => w.id),
+      role: 'operator',
     };
 
     if (eventType === 'ping') {

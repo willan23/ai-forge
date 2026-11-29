@@ -178,8 +178,14 @@ describe('e2e full cycle (memory store)', () => {
     expect(releaseResult.ok).toBe(true);
     if (!releaseResult.ok) return;
 
-    // 4. Start run bound to exact releaseDigest
-    const run = await startRunService(ctx, agentId, {
+    // 4. Start run as operator (Four-Eyes Separation of Duties) bound to exact releaseDigest
+    const operatorCtx: AuthContext = {
+      ...ctx,
+      userId: 'user_operator_demo',
+      email: 'secops@wgf.security',
+      role: 'operator',
+    };
+    const run = await startRunService(operatorCtx, agentId, {
       releaseId: releaseResult.release.id,
       fixture: 'sqli',
     });
@@ -191,7 +197,7 @@ describe('e2e full cycle (memory store)', () => {
     const approvals = await listApprovalsService(ctx);
     expect(approvals.some((a) => a.id === run.approval!.id)).toBe(true);
 
-    // 5. Approve and verify post-approval execution of draft comment adapter
+    // 5. Approve as a second independent officer (admin) and verify post-approval execution
     const decided = await decideApprovalService(ctx, run.approval!.id, {
       decision: 'approved',
       reason: 'Safe to create draft comment in demo.',

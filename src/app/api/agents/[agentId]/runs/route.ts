@@ -1,8 +1,34 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getAuthContext } from '../../../../../lib/auth/session';
-import { startRunService } from '../../../../../lib/services/platform';
+import { getAgentService, startRunService } from '../../../../../lib/services/platform';
 import { getStore } from '../../../../../lib/store';
-import { getAgentService } from '../../../../../lib/services/platform';
+import { checkRateLimit } from '../../../../../lib/security/rate-limit';
+import {
+  assertCsrfOrigin,
+  resolveApiErrorStatus,
+  sanitizeApiError,
+} from '../../../../../lib/security/http-guards';
+
+const StartRunSchema = z
+  .object({
+    releaseId: z.string().min(1).max(128).optional(),
+    releaseDigest: z.string().min(1).max(128).optional(),
+    resource: z.string().min(1).max(256).optional(),
+    fixture: z
+      .enum([
+        'sqli',
+        'injection',
+        'out-of-scope',
+        'budget-exceeded',
+        'scope-merge',
+        'write-approval',
+        'safe',
+      ])
+      .optional(),
+    prNumber: z.number().int().positive().max(1_000_000).optional(),
+  })
+  .strict();
 
 export async function GET(
   _request: Request,
@@ -11,14 +37,23 @@ export async function GET(
   try {
     const { agentId } = await params;
     const ctx = await getAuthContext();
+    const rl = checkRateLimit({
+      userId: ctx.userId,
+      organizationId: ctx.organizationId,
+      endpoint: 'GET:/api/agents/[agentId]/runs',
+    });
+    if (!rl.allowed) {
+      return NextResponse.json({ error: 'rate_limit_exceeded' }, { status: 429 });
+    }
+
     await getAgentService(ctx, agentId);
     const store = await getStore();
     const runs = await store.listRuns(agentId);
     return NextResponse.json({ runs });
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Error' },
-      { status: 403 }
+      { error: sanitizeApiError(e, 'Failed to list runs') },
+      { status: resolveApiErrorStatus(e, 403) }
     );
   }
 }
@@ -28,9 +63,23 @@ export async function POST(
   { params }: { params: Promise<{ agentId: string }> }
 ) {
   try {
+    assertCsrfOrigin(request);
     const { agentId } = await params;
     const ctx = await getAuthContext();
-    const body = await request.json().catch(() => ({}));
+    const rl = checkRateLimit(
+      {
+        userId: ctx.userId,
+        organizationId: ctx.organizationId,
+        endpoint: 'POST:/api/agents/[agentId]/runs',
+      },
+      { windowMs: 60_000, maxRequests: 30 }
+    );
+    if (!rl.allowed) {
+      return NextResponse.json({ error: 'rate_limit_exceeded' }, { status: 429 });
+    }
+
+    const rawBody = await request.json().catch(() => ({}));
+    const body = StartRunSchema.parse(rawBody);
     const result = await startRunService(ctx, agentId, {
       releaseId: body.releaseId,
       releaseDigest: body.releaseDigest,
@@ -39,7 +88,7 @@ export async function POST(
       prNumber: body.prNumber,
     });
     return NextResponse.json({
-      mode: 'demo-simulation',
+      mode: 'governed-sast',
       run: result.run,
       status: result.result.status,
       releaseDigest: result.release.releaseDigest,
@@ -54,8 +103,9 @@ export async function POST(
       outputHash: result.result.outputHash,
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Error';
-    const status = message === 'kill_switch_active' ? 423 : 400;
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json(
+      { error: sanitizeApiError(e, 'Run execution failed') },
+      { status: resolveApiErrorStatus(e, 400) }
+    );
   }
 }

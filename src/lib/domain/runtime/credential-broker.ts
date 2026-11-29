@@ -56,12 +56,20 @@ export interface CredentialValidation {
 let credentialCounter = 0;
 
 function getBrokerSigningSecret(): string {
-  return (
+  const configured =
     process.env.AI_FORGE_CREDENTIAL_SECRET ??
     process.env.AUTH_SECRET ??
-    process.env.NEXTAUTH_SECRET ??
-    'ai-forge-ephemeral-credential-broker-hmac-key-2026'
-  );
+    process.env.NEXTAUTH_SECRET;
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.AI_FORGE_ALLOW_DEMO_AUTH !== '1' &&
+    (!configured || configured === 'dev-only-change-me' || configured.length < 16)
+  ) {
+    throw new Error(
+      'Missing or insecure AI_FORGE_CREDENTIAL_SECRET / AUTH_SECRET in production environment (ACH-07).'
+    );
+  }
+  return configured ?? 'ai-forge-ephemeral-credential-broker-hmac-key-2026';
 }
 
 function computeCredentialHmac(cred: Omit<DelegatedCredential, 'signature'>): string {
@@ -127,18 +135,19 @@ export class DemoCredentialBroker implements CredentialBroker {
       return { valid: false, reason: 'credential_expired' };
     }
 
-    // 2. Verify cryptographic HMAC-SHA256 signature if present (or reject tampered fields)
-    if (credential.signature) {
-      const expectedSig = computeCredentialHmac(credential);
-      try {
-        const a = Buffer.from(credential.signature, 'utf8');
-        const b = Buffer.from(expectedSig, 'utf8');
-        if (a.length !== b.length || !timingSafeEqual(a, b)) {
-          return { valid: false, reason: 'invalid_credential_signature' };
-        }
-      } catch {
+    // 2. Verify cryptographic HMAC-SHA256 signature (fail-closed: signature is mandatory)
+    if (!credential.signature || !credential.signature.startsWith('hmac-sha256:')) {
+      return { valid: false, reason: 'missing_credential_signature' };
+    }
+    const expectedSig = computeCredentialHmac(credential);
+    try {
+      const a = Buffer.from(credential.signature, 'utf8');
+      const b = Buffer.from(expectedSig, 'utf8');
+      if (a.length !== b.length || !timingSafeEqual(a, b)) {
         return { valid: false, reason: 'invalid_credential_signature' };
       }
+    } catch {
+      return { valid: false, reason: 'invalid_credential_signature' };
     }
 
     // 3. Check audience

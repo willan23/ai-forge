@@ -766,7 +766,7 @@ export class MemoryStore implements ForgeStore {
     metadataJson?: unknown;
   }) {
     const timestamp = new Date().toISOString();
-    const prevEntry = db().audits[0];
+    const prevEntry = db().audits.find((a) => a.organizationId === event.organizationId);
     const previousAuditDigest =
       (prevEntry?.metadataJson as Record<string, unknown> | undefined)?.auditEntryDigest ??
       'sha256:' + '0'.repeat(64);

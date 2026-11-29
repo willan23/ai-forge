@@ -27,7 +27,6 @@ function LoginForm() {
   const [regOrgName, setRegOrgName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [regPlanTier, setRegPlanTier] = useState<'starter' | 'growth' | 'enterprise'>('growth');
   const [regSuccess, setRegSuccess] = useState<string | null>(null);
 
   const oidcHint = useMemo(
@@ -73,7 +72,6 @@ function LoginForm() {
           organizationName: regOrgName,
           email: regEmail,
           password: regPassword,
-          planTier: regPlanTier,
         }),
       });
       const data = await res.json();
@@ -244,26 +242,12 @@ function LoginForm() {
                   required
                 />
               </label>
-              <label className="field">
-                <span>Plano Inicial</span>
-                <select
-                  value={regPlanTier}
-                  onChange={(e) =>
-                    setRegPlanTier(e.target.value as 'starter' | 'growth' | 'enterprise')
-                  }
-                  style={{
-                    background: 'var(--bg-elevated)',
-                    border: '1px solid var(--border-strong)',
-                    borderRadius: 6,
-                    color: 'var(--text)',
-                    padding: '10px 12px',
-                  }}
-                >
-                  <option value="starter">Starter ($99/mês · 100 Governed Runs)</option>
-                  <option value="growth">Growth ($499/mês · 1.000 Governed Runs)</option>
-                  <option value="enterprise">Enterprise ($2.500/mês · 10.000 Runs + Ed25519)</option>
-                </select>
-              </label>
+              <div className="field">
+                <span>Plano Inicial (Provisionamento Seguro)</span>
+                <div className="badge trust" style={{ padding: '10px 12px' }}>
+                  Starter ($99/mês · 100 Governed Runs) — Upgrade via Stripe Checkout em Settings
+                </div>
+              </div>
 
               {error ? (
                 <div className="login-error" role="alert">

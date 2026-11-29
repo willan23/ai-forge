@@ -5,31 +5,72 @@
  * - Error message sanitization to prevent internal path/driver leakage (SEC-16)
  */
 
+export function getTrustedClientIp(request: Request): string {
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) {
+    const parts = xff
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length > 0) {
+      // Rightmost entry is appended by the trusted edge proxy (e.g. Google Frontend on Cloud Run)
+      return parts[parts.length - 1].slice(0, 64);
+    }
+  }
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp.slice(0, 64);
+  return 'local';
+}
+
 export function verifyCsrfOrigin(request: Request): { valid: boolean; reason?: string } {
   const method = request.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
     return { valid: true };
   }
 
+  // Block explicit cross-site browser fetches (Fetch Metadata defense-in-depth, SEC-13)
+  const fetchSite = request.headers.get('sec-fetch-site')?.toLowerCase();
+  if (fetchSite === 'cross-site') {
+    return { valid: false, reason: 'csrf_cross_site_blocked' };
+  }
+
   const origin = request.headers.get('origin');
-  // Non-browser API clients (e.g., server-to-server SDKs or Vitest unit tests) often omit Origin
-  if (!origin) {
+  const referer = request.headers.get('referer');
+  let sourceOrigin = origin;
+
+  if (!sourceOrigin && referer) {
+    try {
+      sourceOrigin = new URL(referer).origin;
+    } catch {
+      return { valid: false, reason: 'csrf_invalid_referer_header' };
+    }
+  }
+
+  // Non-browser API clients (e.g., server-to-server SDKs or Vitest) omit Origin/Referer/Sec-Fetch-Mode
+  if (!sourceOrigin) {
     return { valid: true };
   }
 
   try {
-    const originUrl = new URL(origin);
+    const originUrl = new URL(sourceOrigin);
+    const rawHost = request.headers.get('host');
+    const forwardedHost = request.headers.get('x-forwarded-host');
+    const nextAuthHost = process.env.NEXTAUTH_URL
+      ? new URL(process.env.NEXTAUTH_URL).host
+      : null;
+
     const hostHeader =
-      request.headers.get('x-forwarded-host') ??
-      request.headers.get('host') ??
-      new URL(request.url).host;
+      rawHost ??
+      (forwardedHost && (process.env.AI_FORGE_TRUST_PROXY_HOST === '1' || forwardedHost === nextAuthHost)
+        ? forwardedHost
+        : new URL(request.url).host);
 
     const allowedOrigins = (process.env.AI_FORGE_ALLOWED_ORIGINS ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    if (allowedOrigins.includes(origin)) {
+    if (allowedOrigins.includes(sourceOrigin)) {
       return { valid: true };
     }
 
@@ -101,6 +142,11 @@ const SAFE_ERROR_PATTERNS = [
   /^ssrf_/i,
   /^only_https_allowed/i,
   /^csrf_/i,
+  /^quota_exceeded/i,
+  /^missing_credential_signature/i,
+  /^cannot_/i,
+  /^member_not_found/i,
+  /^registration_unavailable/i,
   /required/i,
   /not found/i,
 ];
@@ -116,5 +162,18 @@ export function sanitizeApiError(error: unknown, fallback = 'Request failed'): s
     return fallback;
   }
   return msg.slice(0, 240);
+}
+
+/**
+ * Maps a sanitized API error message to an appropriate fail-closed HTTP status code.
+ */
+export function resolveApiErrorStatus(error: unknown, defaultStatus = 400): number {
+  const msg = error instanceof Error ? error.message : '';
+  if (msg.startsWith('Unauthorized')) return 401;
+  if (msg.startsWith('quota_exceeded')) return 402;
+  if (msg.startsWith('Forbidden') || msg.startsWith('four_eyes_violation')) return 403;
+  if (msg === 'kill_switch_active') return 423;
+  if (/not found/i.test(msg)) return 404;
+  return defaultStatus;
 }
 

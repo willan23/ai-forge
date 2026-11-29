@@ -15,7 +15,10 @@ import {
 } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { isSafeExternalUrl } from '../adapters/capability/web-search-real';
+import {
+  isSafeExternalUrl,
+  verifySafeExternalUrlWithDns,
+} from '../adapters/capability/web-search-real';
 
 export interface EncryptedSecretBlob {
   iv: string;
@@ -351,7 +354,7 @@ export async function dispatchGovernanceWebhookAlert(
     return { sent: false, mode: 'no_webhook_configured' };
   }
 
-  const safetyCheck = isSafeExternalUrl(webhookUrl);
+  const safetyCheck = await verifySafeExternalUrlWithDns(webhookUrl);
   if (!safetyCheck.safe) {
     return { sent: false, mode: `blocked_ssrf_${safetyCheck.reason}` };
   }

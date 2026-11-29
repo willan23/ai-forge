@@ -57,7 +57,7 @@ describe('Real SaaS Onboarding, Team RBAC, Stripe Webhook Billing, BYOK GitHub W
 
     expect(onboarding.user.role).toBe('admin');
     expect(onboarding.organization.name).toBe('NovaSec Cyber Defense');
-    expect(onboarding.organization.planTier).toBe('growth');
+    expect(onboarding.organization.planTier).toBe('starter');
 
     // Verify workspaces & default governed agent were provisioned in the store
     const store = await getStore();
@@ -166,7 +166,13 @@ describe('Real SaaS Onboarding, Team RBAC, Stripe Webhook Billing, BYOK GitHub W
     });
 
     const ctx = demoAuthContext();
-    const started = await startRunService(ctx, 'agent_security_pr_auditor', {
+    const operatorCtx = {
+      ...ctx,
+      userId: 'user_operator_demo',
+      email: 'secops@wgf.security',
+      role: 'operator' as const,
+    };
+    const started = await startRunService(operatorCtx, 'agent_security_pr_auditor', {
       fixture: 'sqli',
       resource: 'org-approved/payments-api',
       prNumber: 42,

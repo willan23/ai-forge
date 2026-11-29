@@ -443,6 +443,19 @@ export async function getReleaseService(ctx: AuthContext, agentId: string, relea
   return release;
 }
 
+export async function enforceTenantMonthlyQuota(ctx: AuthContext): Promise<void> {
+  const cfg = getTenantSaasConfig(ctx.organizationId);
+  const store = await getStore();
+  const workspaces = await store.listWorkspaces(ctx.organizationId);
+  const wsIds = new Set(workspaces.map((w) => w.id));
+  const orgRuns = (await store.listAllRuns()).filter((r) => wsIds.has(r.workspaceId));
+  if (orgRuns.length >= cfg.monthlyRunQuota) {
+    throw new Error(
+      `quota_exceeded: organization ${ctx.organizationId} reached monthly quota of ${cfg.monthlyRunQuota} runs`
+    );
+  }
+}
+
 export async function startRunService(
   ctx: AuthContext,
   agentId: string,
@@ -456,6 +469,7 @@ export async function startRunService(
   }
 ) {
   assertPermission(ctx, 'run:execute');
+  await enforceTenantMonthlyQuota(ctx);
   const agent = await getAgentService(ctx, agentId);
   if (!agent) throw new Error('Agent not found');
 
@@ -694,7 +708,8 @@ export async function decideApprovalService(
       decision: input.decision,
       reason: input.reason,
       approverId: ctx.userId,
-    }
+    },
+    { enforceFourEyes: true }
   );
 
   let draftReceipt = existing.draftExecutionReceipt ?? null;
@@ -1086,6 +1101,14 @@ export async function executeLiveRepositoryAuditService(
   }
 ) {
   assertPermission(ctx, 'run:execute');
+  await enforceTenantMonthlyQuota(ctx);
+
+  const OWNER_REPO_RE = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
+  const cleanRepo = input.repo.trim();
+  if (!OWNER_REPO_RE.test(cleanRepo) || cleanRepo.includes('..')) {
+    throw new Error('Invalid repository format: expected strict owner/repo');
+  }
+
   const tenantAgents = await listAgentsService(ctx);
   const agent = input.agentId
     ? await getAgentService(ctx, input.agentId)
@@ -1093,6 +1116,9 @@ export async function executeLiveRepositoryAuditService(
   if (!agent) throw new Error('Agent not found');
   if (agent.killSwitch) throw new Error('kill_switch_active');
   const agentId = agent.id;
+
+  const isDeniedPrefix = /^(evil-org|internal-secrets|localhost)\//i.test(cleanRepo);
+  const liveResourceAllowed = !isDeniedPrefix && OWNER_REPO_RE.test(cleanRepo);
 
   const store = await getStore();
   const releases = await store.listReleases(agentId);
@@ -1154,12 +1180,12 @@ export async function executeLiveRepositoryAuditService(
       capability: 'github-pr-reader',
       action: 'pull-request:read',
       effect: 'read',
-      resource: input.repo,
+      resource: cleanRepo,
       dataClassification: 'public',
-      purpose: `Live audit of ${input.repo}`,
+      purpose: `Live audit of ${cleanRepo}`,
       capabilityDeclared: true,
       actionDeclared: true,
-      resourceAllowed: true,
+      resourceAllowed: liveResourceAllowed,
       egressViolation: false,
     })
   );
@@ -1419,12 +1445,12 @@ export async function executeLiveRepositoryAuditService(
       capability: 'github-draft-comment',
       action: 'pull-request:draft-comment',
       effect: 'write',
-      resource: input.repo,
+      resource: cleanRepo,
       dataClassification: 'public',
-      purpose: `Draft security review comment on ${input.repo}`,
+      purpose: `Draft security review comment on ${cleanRepo}`,
       capabilityDeclared: true,
       actionDeclared: true,
-      resourceAllowed: true,
+      resourceAllowed: liveResourceAllowed,
       egressViolation: false,
     })
   );

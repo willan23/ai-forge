@@ -3,6 +3,7 @@ import { authOptions } from './config';
 import type { AuthContext } from './rbac';
 import { DEMO_ORG, DEMO_WORKSPACE } from '../../fixtures/demo-agents';
 import { getStore } from '../store';
+import { getActiveUserSessionState } from './users';
 
 export type { AuthContext };
 
@@ -31,7 +32,25 @@ export async function getAuthContext(): Promise<AuthContext> {
         name?: string | null;
         role?: string;
         organizationId?: string;
+        tokenVersion?: number;
+        revoked?: boolean;
       };
+      if (user.revoked) {
+        throw new Error('Unauthorized: session revoked');
+      }
+      let effectiveRole = (user.role as AuthContext['role']) ?? 'viewer';
+      if (user.id) {
+        const liveState = getActiveUserSessionState(user.id);
+        if (liveState) {
+          if (
+            !liveState.active ||
+            (typeof user.tokenVersion === 'number' && liveState.tokenVersion !== user.tokenVersion)
+          ) {
+            throw new Error('Unauthorized: session revoked');
+          }
+          effectiveRole = liveState.role;
+        }
+      }
       const orgId = user.organizationId ?? DEMO_ORG.id;
       let workspaceIds = [DEMO_WORKSPACE.id];
       try {
@@ -43,7 +62,7 @@ export async function getAuthContext(): Promise<AuthContext> {
             id: orgId,
             name: user.name ?? 'Enterprise Organization',
             slug: orgId.replace(/^org_/, '').replace(/_/g, '-'),
-            plan: 'growth',
+            plan: 'starter',
             ownerId: user.id ?? 'user_admin',
           });
           workspaces = await store.listWorkspaces(orgId);
@@ -60,10 +79,13 @@ export async function getAuthContext(): Promise<AuthContext> {
         email: user.email ?? 'unknown@local',
         organizationId: orgId,
         workspaceIds,
-        role: (user.role as AuthContext['role']) ?? 'viewer',
+        role: effectiveRole,
       };
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Unauthorized: session revoked')) {
+      throw err;
+    }
     // next-auth may fail without NEXTAUTH_URL in unit tests — fall through to environment check
   }
 

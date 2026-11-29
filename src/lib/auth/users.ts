@@ -14,6 +14,7 @@ export interface TenantUserRecord {
   organizationName: string;
   saltHex: string;
   passwordHashHex: string;
+  tokenVersion: number;
   status: 'active' | 'invited' | 'revoked';
   createdAt: string;
   lastLoginAt: string | null;
@@ -47,7 +48,12 @@ function verifyWithSalt(candidatePassword: string, saltHex: string, expectedHash
 
 function createDefaultOrgMembers(): TenantUserRecord[] {
   const now = '2026-01-01T00:00:00.000Z';
-  const defaultSalt = Buffer.from('ai-forge-default-team-salt-v1').toString('hex');
+  const adminSalt = Buffer.from('ai-forge-seed-salt-admin-v1').toString('hex');
+  const opSalt = Buffer.from('ai-forge-seed-salt-operator-v1').toString('hex');
+  const audSalt = Buffer.from('ai-forge-seed-salt-auditor-v1').toString('hex');
+  const adminPass = process.env.AI_FORGE_ADMIN_PASSWORD ?? 'WgfSec!2026';
+  const opPass = process.env.AI_FORGE_OPERATOR_PASSWORD ?? 'WgfOps!2026';
+  const audPass = process.env.AI_FORGE_AUDITOR_PASSWORD ?? 'WgfAudit!2026';
   return [
     {
       id: 'user_admin_demo',
@@ -56,8 +62,9 @@ function createDefaultOrgMembers(): TenantUserRecord[] {
       role: 'admin',
       organizationId: 'org_demo_wgf',
       organizationName: 'WGF Enterprise Security',
-      saltHex: defaultSalt,
-      passwordHashHex: hashWithSalt('WgfSec!2026', defaultSalt),
+      saltHex: adminSalt,
+      passwordHashHex: hashWithSalt(adminPass, adminSalt),
+      tokenVersion: 1,
       status: 'active',
       createdAt: now,
       lastLoginAt: now,
@@ -69,8 +76,9 @@ function createDefaultOrgMembers(): TenantUserRecord[] {
       role: 'operator',
       organizationId: 'org_demo_wgf',
       organizationName: 'WGF Enterprise Security',
-      saltHex: defaultSalt,
-      passwordHashHex: hashWithSalt('WgfOps!2026', defaultSalt),
+      saltHex: opSalt,
+      passwordHashHex: hashWithSalt(opPass, opSalt),
+      tokenVersion: 1,
       status: 'active',
       createdAt: now,
       lastLoginAt: null,
@@ -82,8 +90,9 @@ function createDefaultOrgMembers(): TenantUserRecord[] {
       role: 'auditor',
       organizationId: 'org_demo_wgf',
       organizationName: 'WGF Enterprise Security',
-      saltHex: defaultSalt,
-      passwordHashHex: hashWithSalt('WgfAudit!2026', defaultSalt),
+      saltHex: audSalt,
+      passwordHashHex: hashWithSalt(audPass, audSalt),
+      tokenVersion: 1,
       status: 'active',
       createdAt: now,
       lastLoginAt: null,
@@ -148,6 +157,7 @@ function toPublicMember(u: TenantUserRecord): PublicTeamMember {
     role: u.role,
     organizationId: u.organizationId,
     organizationName: u.organizationName,
+    tokenVersion: u.tokenVersion ?? 1,
     status: u.status,
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
@@ -209,7 +219,9 @@ export async function registerOrganizationAndAdminUser(input: {
   const saltHex = randomBytes(16).toString('hex');
   const passwordHashHex = hashWithSalt(input.password, saltHex);
   const now = new Date().toISOString();
-  const planTier = input.planTier ?? 'starter';
+  // ACH-04: Never allow client-selected free Enterprise/Growth escalation on registration;
+  // all newly registered organizations start on Starter until a verified Stripe webhook activates an upgrade.
+  const planTier = 'starter';
 
   const record: TenantUserRecord = {
     id: userId,
@@ -220,6 +232,7 @@ export async function registerOrganizationAndAdminUser(input: {
     organizationName: orgName,
     saltHex,
     passwordHashHex,
+    tokenVersion: 1,
     status: 'active',
     createdAt: now,
     lastLoginAt: null,
@@ -270,6 +283,12 @@ export async function registerOrganizationAndAdminUser(input: {
   };
 }
 
+const SEEDED_DEFAULT_EMAILS = new Set([
+  'ciso@wgf.security',
+  'secops@wgf.security',
+  'auditor@wgf.security',
+]);
+
 /**
  * Authenticates a registered tenant user against their per-user scrypt password hash.
  */
@@ -283,11 +302,13 @@ export function authenticateRegisteredUser(
   if (!user || user.status === 'revoked') {
     return null;
   }
-  // Block built-in demo accounts in production unless explicitly permitted
+  // Block built-in demo / unconfigured seeded accounts in production (ACH-01 / SEC-03)
+  const isProdFailClosed =
+    process.env.NODE_ENV === 'production' && process.env.AI_FORGE_ALLOW_DEMO_AUTH !== '1';
   if (
-    normalized.endsWith('@demo.local') &&
-    process.env.NODE_ENV === 'production' &&
-    process.env.AI_FORGE_ALLOW_DEMO_AUTH !== '1'
+    isProdFailClosed &&
+    (normalized.endsWith('@demo.local') ||
+      (SEEDED_DEFAULT_EMAILS.has(normalized) && !process.env.AI_FORGE_ADMIN_PASSWORD))
   ) {
     return null;
   }
@@ -300,6 +321,29 @@ export function authenticateRegisteredUser(
   }
   saveUsersMap();
   return toPublicMember(user);
+}
+
+/**
+ * Returns live activation/revocation state and tokenVersion for immediate JWT invalidation (SEC-07 / ACH-09).
+ */
+export function getActiveUserSessionState(userId: string): {
+  active: boolean;
+  role: Role;
+  tokenVersion: number;
+  organizationId: string;
+} | null {
+  const map = loadUsersMap();
+  for (const user of map.values()) {
+    if (user.id === userId) {
+      return {
+        active: user.status !== 'revoked',
+        role: user.role,
+        tokenVersion: user.tokenVersion ?? 1,
+        organizationId: user.organizationId,
+      };
+    }
+  }
+  return null;
 }
 
 export function listOrganizationMembers(organizationId: string): PublicTeamMember[] {
@@ -341,6 +385,7 @@ export async function inviteOrganizationMember(input: {
     organizationName: input.organizationName,
     saltHex,
     passwordHashHex: hashWithSalt(input.temporaryPassword, saltHex),
+    tokenVersion: 1,
     status: 'invited',
     createdAt: new Date().toISOString(),
     lastLoginAt: null,
@@ -387,6 +432,7 @@ export async function updateOrganizationMemberRole(input: {
 
   const previousRole = target.role;
   target.role = input.newRole;
+  target.tokenVersion = (target.tokenVersion ?? 1) + 1;
   saveUsersMap();
 
   const store = await getStore();
@@ -426,6 +472,7 @@ export async function revokeOrganizationMember(input: {
   }
 
   target.status = 'revoked';
+  target.tokenVersion = (target.tokenVersion ?? 1) + 1;
   saveUsersMap();
 
   const store = await getStore();

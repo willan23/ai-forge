@@ -108,7 +108,6 @@ export default function SaasSettingsPage() {
       body: JSON.stringify({
         action: 'update_config',
         organizationName: orgName,
-        planTier,
         secrets: {
           githubToken: githubToken || undefined,
           openaiApiKey: openaiApiKey || undefined,
@@ -390,28 +389,15 @@ export default function SaasSettingsPage() {
               />
             </label>
 
-            <label className="field">
-              <span>SaaS Subscription Plan Tier</span>
-              <select
-                value={planTier}
-                onChange={(e) =>
-                  setPlanTier(e.target.value as 'starter' | 'growth' | 'enterprise')
-                }
-                style={{
-                  background: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: 6,
-                  color: 'var(--text)',
-                  padding: '10px 12px',
-                }}
-              >
-                <option value="starter">Starter ($99/mo · 100 Governed Runs)</option>
-                <option value="growth">Growth ($499/mo · 1,000 Governed Runs)</option>
-                <option value="enterprise">
-                  Enterprise ($2,500+/mo · 10,000 Runs + Boardroom Certificates)
-                </option>
-              </select>
-            </label>
+            <div className="field">
+              <span>SaaS Subscription Plan Tier (Verified Billing State)</span>
+              <div className="badge info" style={{ padding: '10px 12px', justifyContent: 'space-between' }}>
+                <strong>{planTier.toUpperCase()}</strong>
+                <span>
+                  Alterado exclusivamente via Stripe Checkout abaixo ({config?.monthlyRunQuota?.toLocaleString() ?? '—'} Runs/mês)
+                </span>
+              </div>
+            </div>
 
             <label className="field">
               <span>

@@ -5,6 +5,7 @@ import { validateGatewayApiKey } from '../../../../../lib/security/vault';
 import { checkRateLimit } from '../../../../../lib/security/rate-limit';
 import { sanitizeApiError } from '../../../../../lib/security/http-guards';
 import { authorizeExternalAgentActionService } from '../../../../../lib/services/platform';
+import { getStore } from '../../../../../lib/store';
 import type { AuthContext } from '../../../../../lib/auth/rbac';
 
 const GatewayAuthorizeSchema = z
@@ -31,11 +32,14 @@ async function resolveGatewayAuthContext(request: Request): Promise<AuthContext>
     if (!record) {
       throw new Error('Unauthorized: Invalid or revoked AI Forge Gateway API Key');
     }
+    const store = await getStore();
+    await store.ensureSeed();
+    const workspaces = await store.listWorkspaces(record.organizationId);
     return {
       userId: `apikey:${record.id}`,
       email: `${record.name}@gateway.aiforge.local`,
       organizationId: record.organizationId,
-      workspaceIds: ['ws_demo_default'],
+      workspaceIds: workspaces.map((w) => w.id),
       role: 'operator',
     };
   }

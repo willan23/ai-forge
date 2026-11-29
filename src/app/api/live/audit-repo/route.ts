@@ -1,10 +1,36 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getAuthContext } from '../../../../lib/auth/session';
 import { executeLiveRepositoryAuditService } from '../../../../lib/services/platform';
 import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import {
+  assertCsrfOrigin,
+  resolveApiErrorStatus,
+  sanitizeApiError,
+} from '../../../../lib/security/http-guards';
+
+const LiveAuditRepoSchema = z
+  .object({
+    agentId: z.string().min(1).max(128).optional(),
+    repo: z
+      .string()
+      .min(3)
+      .max(201)
+      .regex(/^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/, {
+        message: 'Repository must be in strict owner/repo format',
+      })
+      .refine((v) => !v.includes('..'), { message: 'Path traversal not allowed' })
+      .optional(),
+    prNumber: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]).optional(),
+    packageToScan: z.string().min(1).max(160).optional(),
+    versionToScan: z.string().min(1).max(64).optional(),
+    searchQuery: z.string().min(1).max(200).optional(),
+  })
+  .strict();
 
 export async function POST(request: Request) {
   try {
+    assertCsrfOrigin(request);
     const ctx = await getAuthContext();
     const rl = checkRateLimit(
       {
@@ -18,22 +44,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
     }
 
-    const body = (await request.json().catch(() => ({}))) as {
-      agentId?: string;
-      repo?: string;
-      prNumber?: number;
-      packageToScan?: string;
-      versionToScan?: string;
-      searchQuery?: string;
-    };
-
+    const rawBody = await request.json().catch(() => ({}));
+    const body = LiveAuditRepoSchema.parse(rawBody);
     const repo = (body.repo ?? 'expressjs/express').trim();
-    if (!repo.includes('/')) {
-      return NextResponse.json(
-        { error: 'Repository must be in owner/repo format (e.g. expressjs/express)' },
-        { status: 400 }
-      );
-    }
 
     const result = await executeLiveRepositoryAuditService(ctx, {
       agentId: body.agentId,
@@ -47,9 +60,8 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (e) {
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Live repository audit failed' },
-      { status: 400 }
+      { error: sanitizeApiError(e, 'Live repository audit failed') },
+      { status: resolveApiErrorStatus(e, 400) }
     );
   }
 }
-

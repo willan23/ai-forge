@@ -1,24 +1,70 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getAuthContext } from '../../../../lib/auth/session';
 import { listAgentsService, startRunService } from '../../../../lib/services/platform';
 import { getStore, resolveEffectiveStoreMode } from '../../../../lib/store';
-import type { AuditFixtureScenario } from '../../../../lib/domain/runtime/orchestrator';
+import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import {
+  assertCsrfOrigin,
+  resolveApiErrorStatus,
+  sanitizeApiError,
+} from '../../../../lib/security/http-guards';
 
-/**
- * Full vertical security audit execution persisted via the active store.
- */
+const AuditScenarioSchema = z
+  .object({
+    scenario: z
+      .enum([
+        'sqli',
+        'injection',
+        'out-of-scope',
+        'budget-exceeded',
+        'scope-merge',
+        'write-approval',
+        'safe',
+      ])
+      .optional(),
+    fixture: z
+      .enum([
+        'sqli',
+        'injection',
+        'out-of-scope',
+        'budget-exceeded',
+        'scope-merge',
+        'write-approval',
+        'safe',
+      ])
+      .optional(),
+    resource: z.string().min(1).max(256).optional(),
+    prNumber: z.number().int().positive().max(1_000_000).optional(),
+  })
+  .strict();
+
 export async function POST(request: Request) {
   try {
+    assertCsrfOrigin(request);
     const ctx = await getAuthContext();
+    const rl = checkRateLimit(
+      {
+        userId: ctx.userId,
+        organizationId: ctx.organizationId,
+        endpoint: 'POST:/api/demo/run-security-audit',
+      },
+      { windowMs: 60_000, maxRequests: 30 }
+    );
+    if (!rl.allowed) {
+      return NextResponse.json({ error: 'rate_limit_exceeded' }, { status: 429 });
+    }
+
     const store = await getStore();
     await store.ensureSeed();
 
-    const body = await request.json().catch(() => ({}));
-    const scenario: AuditFixtureScenario = body.scenario ?? body.fixture ?? 'sqli';
-    const resource: string =
+    const rawBody = await request.json().catch(() => ({}));
+    const body = AuditScenarioSchema.parse(rawBody);
+    const scenario = body.scenario ?? body.fixture ?? 'sqli';
+    const resource =
       body.resource ??
       (scenario === 'out-of-scope' ? 'evil-org/secrets' : 'org-approved/payments-api');
-    const prNumber: number = Number(body.prNumber ?? 123);
+    const prNumber = Number(body.prNumber ?? 123);
 
     const agents = await listAgentsService(ctx);
     const agent = agents.find((a) => a.slug === 'security-pr-auditor') ?? agents[0];
@@ -59,10 +105,9 @@ export async function POST(request: Request) {
       },
     });
   } catch (e) {
-    const message = e instanceof Error ? e.message : 'Run failed';
     return NextResponse.json(
-      { error: message },
-      { status: message.startsWith('Unauthorized') ? 401 : 500 }
+      { error: sanitizeApiError(e, 'Security audit execution failed') },
+      { status: resolveApiErrorStatus(e, 400) }
     );
   }
 }

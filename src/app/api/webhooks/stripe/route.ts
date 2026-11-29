@@ -8,7 +8,10 @@ import {
 import { updateTenantSaasConfig } from '../../../../lib/security/vault';
 import { getStore } from '../../../../lib/store';
 import { checkRateLimit } from '../../../../lib/security/rate-limit';
-import { sanitizeApiError } from '../../../../lib/security/http-guards';
+import {
+  getTrustedClientIp,
+  sanitizeApiError,
+} from '../../../../lib/security/http-guards';
 
 const StripeEventSchema = z.object({
   id: z.string().min(3).max(128),
@@ -21,6 +24,7 @@ const StripeEventSchema = z.object({
     object: z.object({
       id: z.string().optional(),
       client_reference_id: z.string().optional().nullable(),
+      payment_status: z.string().optional(),
       metadata: z
         .object({
           organizationId: z.string().optional(),
@@ -34,10 +38,10 @@ const StripeEventSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const forwardedFor = request.headers.get('x-forwarded-for') ?? 'stripe-webhook';
+    const clientIp = getTrustedClientIp(request);
     const rl = checkRateLimit(
       {
-        userId: forwardedFor.slice(0, 64),
+        userId: clientIp,
         organizationId: 'stripe_webhook',
         endpoint: 'POST:/api/webhooks/stripe',
       },
@@ -61,16 +65,26 @@ export async function POST(request: Request) {
 
     const parsed = StripeEventSchema.parse(JSON.parse(rawBody));
 
+    const obj = parsed.data.object;
+    const organizationId = obj.metadata?.organizationId ?? obj.client_reference_id ?? null;
+    if (!organizationId || organizationId.trim().length < 2) {
+      return NextResponse.json({ error: 'missing_organization_id' }, { status: 400 });
+    }
+
+    if (
+      parsed.type === 'checkout.session.completed' &&
+      obj.payment_status &&
+      obj.payment_status !== 'paid'
+    ) {
+      return NextResponse.json({ error: 'checkout_session_not_paid' }, { status: 400 });
+    }
+
     if (isStripeEventReplayed(parsed.id)) {
       return NextResponse.json(
         { error: 'stripe_event_replay_detected', eventId: parsed.id },
         { status: 409 }
       );
     }
-
-    const obj = parsed.data.object;
-    const organizationId =
-      obj.metadata?.organizationId ?? obj.client_reference_id ?? 'org_demo_wgf';
 
     const store = await getStore();
 

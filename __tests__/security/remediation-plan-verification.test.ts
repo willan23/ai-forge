@@ -13,9 +13,22 @@ import { createApprovalRequest, decideApproval } from '../../src/lib/domain/appr
 import { matchesResourcePattern } from '../../src/lib/domain/policy/engine';
 import {
   verifyCsrfOrigin,
+  getTrustedClientIp,
   isSafeCallbackPath,
   sanitizeApiError,
 } from '../../src/lib/security/http-guards';
+import { isPrivateOrReservedIp } from '../../src/lib/adapters/capability/web-search-real';
+import {
+  registerOrganizationAndAdminUser,
+  revokeOrganizationMember,
+  getActiveUserSessionState,
+  resetTenantUserStoreForTests,
+} from '../../src/lib/auth/users';
+import { POST as registerPost } from '../../src/app/api/auth/register/route';
+import { POST as settingsPost } from '../../src/app/api/settings/route';
+import { POST as stripeWebhookPost } from '../../src/app/api/webhooks/stripe/route';
+import { computeStripeSignatureHeader, resolveStripeWebhookSecret } from '../../src/lib/billing/stripe';
+import { decideApprovalService, demoAuthContext, startRunService } from '../../src/lib/services/platform';
 import { POST as githubWebhookPost } from '../../src/app/api/webhooks/github/route';
 import { getStore, resetMemoryStore } from '../../src/lib/store';
 
@@ -23,6 +36,7 @@ describe('Security Audit Remediation Plan Verification (REM-01 through REM-06)',
   beforeEach(() => {
     resetVaultForTests();
     resetMemoryStore();
+    resetTenantUserStoreForTests();
     delete process.env.AI_FORGE_REQUIRE_AUTH;
     delete process.env.GITHUB_WEBHOOK_SECRET;
   });
@@ -255,6 +269,174 @@ describe('Security Audit Remediation Plan Verification (REM-01 through REM-06)',
 
     expect(latest.auditEntryDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(latest.previousAuditDigest).toBe(previous.auditEntryDigest);
+  });
+
+  it('ACH-03 & ACH-05: blocks Sec-Fetch-Site cross-site CSRF, extracts trusted proxy IP, and blocks private/IPv4-mapped IPs', () => {
+    const crossSiteReq = new Request('https://aiforge.example.com/api/approvals/apr_1', {
+      method: 'PATCH',
+      headers: {
+        host: 'aiforge.example.com',
+        'sec-fetch-site': 'cross-site',
+      },
+    });
+    expect(verifyCsrfOrigin(crossSiteReq).valid).toBe(false);
+    expect(verifyCsrfOrigin(crossSiteReq).reason).toBe('csrf_cross_site_blocked');
+
+    const spoofedIpReq = new Request('https://aiforge.example.com/api/auth/register', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '1.2.3.4, 198.51.100.77' },
+    });
+    expect(getTrustedClientIp(spoofedIpReq)).toBe('198.51.100.77');
+
+    for (const privateIp of [
+      '127.0.0.1',
+      '169.254.169.254',
+      '10.0.0.1',
+      '100.64.0.1',
+      '::1',
+      'fe80::1',
+      '::ffff:169.254.169.254',
+    ]) {
+      expect(isPrivateOrReservedIp(privateIp)).toBe(true);
+    }
+    expect(isPrivateOrReservedIp('8.8.8.8')).toBe(false);
+  });
+
+  it('ACH-04: prevents self-serve Enterprise escalation, blocks planTier in /api/settings, and requires organizationId in Stripe webhooks', async () => {
+    const regReq = new Request('http://localhost:3000/api/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Attacker User',
+        email: 'attacker@example.com',
+        password: 'StrongPassword!2026',
+        organizationName: 'Attacker Corp',
+        planTier: 'enterprise',
+      }),
+    });
+    const regRes = await registerPost(regReq);
+    // Strict schema rejects unknown/escalated planTier field
+    expect(regRes.status).toBe(400);
+
+    const settingsReq = new Request('http://localhost:3000/api/settings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update_config',
+        planTier: 'enterprise',
+      }),
+    });
+    const settingsRes = await settingsPost(settingsReq);
+    expect(settingsRes.status).toBe(400);
+
+    const missingOrgPayload = JSON.stringify({
+      id: 'evt_missing_org_1',
+      type: 'checkout.session.completed',
+      data: { object: { id: 'cs_1', payment_status: 'paid' } },
+    });
+    const secret = resolveStripeWebhookSecret()!;
+    const sig = computeStripeSignatureHeader(missingOrgPayload, secret);
+    const stripeRes = await stripeWebhookPost(
+      new Request('http://localhost:3000/api/webhooks/stripe', {
+        method: 'POST',
+        headers: { 'stripe-signature': sig },
+        body: missingOrgPayload,
+      })
+    );
+    expect(stripeRes.status).toBe(400);
+  });
+
+  it('ACH-06, ACH-08 & ACH-09: enforces per-org audit hash chains, mandatory broker HMAC & Four-Eyes, and immediate tokenVersion revocation', async () => {
+    // ACH-08: fail-closed missing signature on DelegatedCredential
+    const broker = new DemoCredentialBroker();
+    const cred = broker.issue({
+      runId: 'r1',
+      releaseDigest: 'sha256:' + 'b'.repeat(64),
+      capability: 'github-pr-reader',
+      action: 'pull-request:read',
+      resource: 'org-approved/repo',
+      purpose: 'audit',
+    });
+    const { signature: _omitted, ...unsigned } = cred;
+    void _omitted;
+    const unsignedCheck = broker.validate(unsigned, 'pull-request:read', 'org-approved/repo');
+    expect(unsignedCheck.valid).toBe(false);
+    expect(unsignedCheck.reason).toBe('missing_credential_signature');
+
+    // ACH-08: Four-Eyes enforced by default in decideApprovalService
+    const ctx = demoAuthContext();
+    const run = await startRunService(ctx, 'agent_security_pr_auditor', { fixture: 'sqli' });
+    const store = await getStore();
+    await store.createApproval({
+      id: 'apr_self_test',
+      organizationId: ctx.organizationId,
+      resourceType: 'tool_invocation',
+      resourceId: run.run.id,
+      requestedBy: ctx.userId,
+      approverId: null,
+      decision: null,
+      reason: null,
+      impactSummary: 'Self-approval test',
+      permissions: ['pull-request:draft-comment'],
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+    await expect(
+      decideApprovalService(ctx, 'apr_self_test', {
+        decision: 'approved',
+        reason: 'Attempting self approval',
+      })
+    ).rejects.toThrow(/four_eyes_violation/);
+
+    // ACH-09 & ACH-06: immediate tokenVersion revocation + per-tenant AuditLog chain
+    const onboarding = await registerOrganizationAndAdminUser({
+      name: 'Org B Admin',
+      email: 'admin@orgb.pt',
+      password: 'OrgBStrongPassword!2026',
+      organizationName: 'Org B Security',
+    });
+    const stateBefore = getActiveUserSessionState(onboarding.user.id);
+    expect(stateBefore?.active).toBe(true);
+    expect(stateBefore?.tokenVersion).toBe(1);
+
+    // Trigger writeAudit for Org B after Org A had audits
+    await store.writeAudit({
+      organizationId: 'org_demo_wgf',
+      actorType: 'user',
+      actorId: 'u_a',
+      action: 'org_a.event',
+    });
+    await store.writeAudit({
+      organizationId: onboarding.organization.id,
+      actorType: 'user',
+      actorId: onboarding.user.id,
+      action: 'org_b.event',
+    });
+    const orgBLogs = await store.listAuditLogs(onboarding.organization.id, 10);
+    const orgBLatestMeta = orgBLogs[0]?.metadataJson as Record<string, string>;
+    const orgBPrevMeta = orgBLogs[1]?.metadataJson as Record<string, string>;
+    expect(orgBLatestMeta.previousAuditDigest).toBe(orgBPrevMeta.auditEntryDigest);
+
+    // Revoke user and check tokenVersion increments + active becomes false
+    const secondMember = await (
+      await import('../../src/lib/auth/users')
+    ).inviteOrganizationMember({
+      organizationId: onboarding.organization.id,
+      organizationName: onboarding.organization.name,
+      invitedByUserId: onboarding.user.id,
+      email: 'ops@orgb.pt',
+      name: 'Ops B',
+      role: 'operator',
+      temporaryPassword: 'TempPass!2026',
+    });
+    await revokeOrganizationMember({
+      organizationId: onboarding.organization.id,
+      actorUserId: onboarding.user.id,
+      targetUserId: secondMember.id,
+    });
+    const revokedState = getActiveUserSessionState(secondMember.id);
+    expect(revokedState?.active).toBe(false);
+    expect(revokedState?.tokenVersion).toBe(2);
   });
 });
 

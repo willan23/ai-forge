@@ -2,7 +2,7 @@ import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { scryptSync, timingSafeEqual } from 'node:crypto';
 import { getStore } from '../store';
-import { authenticateRegisteredUser } from './users';
+import { authenticateRegisteredUser, getActiveUserSessionState } from './users';
 
 const PASSWORD_KDF_SALT = 'ai-forge-scrypt-auth-salt-v1';
 
@@ -114,6 +114,7 @@ export const authOptions: NextAuthOptions = {
             name: registered.name,
             role: registered.role,
             organizationId: registered.organizationId,
+            tokenVersion: registered.tokenVersion ?? 1,
           };
         }
 
@@ -192,10 +193,23 @@ export const authOptions: NextAuthOptions = {
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
-        const u = user as { role?: string; organizationId?: string };
+        const u = user as { role?: string; organizationId?: string; tokenVersion?: number };
         token.role = u.role;
         token.organizationId = u.organizationId;
+        token.tokenVersion = u.tokenVersion ?? 1;
+        token.revoked = false;
         token.sub = user.id;
+      } else if (token.sub) {
+        const state = getActiveUserSessionState(token.sub);
+        if (state) {
+          const tokenVer = typeof token.tokenVersion === 'number' ? token.tokenVersion : 1;
+          if (!state.active || state.tokenVersion !== tokenVer) {
+            token.revoked = true;
+          } else {
+            token.role = state.role;
+            token.organizationId = state.organizationId;
+          }
+        }
       }
       return token;
     },
@@ -205,10 +219,14 @@ export const authOptions: NextAuthOptions = {
           id?: string;
           role?: string;
           organizationId?: string;
+          tokenVersion?: number;
+          revoked?: boolean;
         };
         s.id = token.sub;
         s.role = token.role as string;
         s.organizationId = token.organizationId as string;
+        s.tokenVersion = typeof token.tokenVersion === 'number' ? token.tokenVersion : undefined;
+        s.revoked = Boolean(token.revoked);
       }
       return session;
     },

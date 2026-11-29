@@ -58,7 +58,9 @@ export async function POST(request: Request) {
     const body = CheckoutRequestSchema.parse(await request.json());
     const cfg = getTenantSaasConfig(ctx.organizationId);
     const url = new URL(request.url);
-    const originUrl = `${url.protocol}//${url.host}`;
+    const originUrl = process.env.NEXTAUTH_URL
+      ? process.env.NEXTAUTH_URL.replace(/\/+$/, '')
+      : `${url.protocol}//${url.host}`;
 
     const session = await createStripeCheckoutSession({
       organizationId: ctx.organizationId,
