@@ -4,6 +4,7 @@ test.describe('login page', () => {
   test('renders enterprise login form without pre-filled demo credentials', async ({ page }) => {
     await page.goto('/login');
     await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+    await expect(page.locator('.hero-3d-stage')).toBeVisible();
     await expect(page.locator('input[name="email"]')).toHaveValue('');
     await expect(page.getByText(/KDF scrypt/i).first()).toBeVisible();
   });
@@ -32,6 +33,19 @@ test.describe('login page', () => {
     await page.goto('/login');
     await page.getByRole('button', { name: /Criar Empresa \(Self-Serve SaaS\)/i }).click();
     await expect(page.getByRole('heading', { name: /Registar Organização SaaS/i })).toBeVisible();
+    const hasOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    expect(hasOverflow).toBe(false);
+    const panelBox = await page.locator('.login-panel').boundingBox();
+    const calloutBox = await page.locator('.login-plan-callout').first().boundingBox();
+    expect(panelBox).not.toBeNull();
+    expect(calloutBox).not.toBeNull();
+    if (panelBox && calloutBox) {
+      expect(calloutBox.x + calloutBox.width).toBeLessThanOrEqual(
+        panelBox.x + panelBox.width + 1
+      );
+    }
     const uniqueEmail = `ciso.${Date.now()}@fintech-europa.pt`;
     await page.locator('input[name="fullName"]').fill('Helena Costa (CISO)');
     await page.locator('input[name="organizationName"]').fill('Fintech Europa S.A.');

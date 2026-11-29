@@ -538,7 +538,7 @@ export default function SaasSettingsPage() {
 
             <div className="field">
               <span>SaaS Subscription Plan Tier (Verified Billing State)</span>
-              <div className="badge info" style={{ padding: '10px 12px', justifyContent: 'space-between' }}>
+              <div className="badge trust badge-wrap" style={{ padding: '10px 12px', justifyContent: 'space-between', width: '100%' }}>
                 <strong>{planTier.toUpperCase()}</strong>
                 <span>
                   Alterado exclusivamente via Stripe Checkout abaixo ({config?.monthlyRunQuota?.toLocaleString() ?? '—'} Runs/mês)

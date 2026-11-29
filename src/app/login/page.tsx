@@ -4,6 +4,9 @@ import { FormEvent, Suspense, useEffect, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { isSafeCallbackPath } from '../../lib/security/http-guards';
+import { ThreeBackground } from '../../components/three/ThreeBackground';
+import { ThreeDHeroObject } from '../../components/three/ThreeDHeroObject';
+import { TiltCard } from '../../components/three/TiltCard';
 
 function LoginForm() {
   const router = useRouter();
@@ -61,7 +64,9 @@ function LoginForm() {
       if (!result || result.error) {
         if (result?.error === 'mfa_required') {
           setMfaRequired(true);
-          setError('Autenticação Multifator (MFA) obrigatória. Introduza o código TOTP de 6 dígitos.');
+          setError(
+            'Autenticação Multifator (MFA) obrigatória. Introduza o código TOTP de 6 dígitos.'
+          );
           return;
         }
         if (result?.error === 'invalid_mfa_code') {
@@ -127,201 +132,260 @@ function LoginForm() {
   }
 
   return (
-    <div className="login-page">
-      <div className="login-panel panel">
-        <div className="brand" style={{ marginBottom: 16 }}>
-          <div className="brand-name">AI Forge</div>
-          <div className="brand-sub">Trust · Release · Evidence · Multi-Tenant SaaS</div>
-        </div>
+    <div className="login-stage">
+      <ThreeBackground />
 
-        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-          <button
-            type="button"
-            className={`btn btn-sm ${mode === 'login' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => {
-              setMode('login');
-              setError(null);
-            }}
-          >
-            Sessão Existente
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${mode === 'register' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => {
-              setMode('register');
-              setError(null);
-            }}
-          >
-            Criar Empresa (Self-Serve SaaS)
-          </button>
-        </div>
+      <div className="login-grid">
+        <section className="login-hero" aria-label="AI Forge Security Architecture">
+          <div className="login-hero-kicker">
+            <span className="brand-mark" />
+            AI Forge · Multi-Tenant Control Plane
+          </div>
 
-        {mode === 'login' ? (
-          <>
-            <h1 style={{ margin: '0 0 8px', fontSize: 24, letterSpacing: '-0.03em' }}>Entrar</h1>
-            <p style={{ margin: '0 0 20px', color: 'var(--text-secondary)', fontSize: 14 }}>
-              Autenticação protegida por KDF scrypt + cookies HttpOnly. Registe a sua própria
-              empresa na aba acima ou use uma conta do workspace.
-            </p>
+          <h2 className="login-hero-title">
+            Governança Determinística &amp; Evidência Criptográfica 3D
+          </h2>
 
-            <form className="login-form" onSubmit={onSubmit}>
-              <label className="field">
-                <span>Email Corporativo</span>
-                <input
-                  type="email"
-                  name="email"
-                  autoComplete="username"
-                  placeholder="nome@empresa.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Password</span>
-                <input
-                  type="password"
-                  name="password"
-                  autoComplete="current-password"
-                  placeholder="••••••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </label>
+          <p className="login-hero-sub">
+            Orquestre agentes autónomos com Policy Enforcement Point de 9 regras, cofres BYOK
+            AES-256-GCM isolados por Tenant, MFA RFC 6238 e atestação assimétrica Ed25519 + SHA-256.
+          </p>
 
-              {mfaRequired ? (
-                <label className="field">
-                  <span>Código MFA (TOTP · 6 dígitos)</span>
-                  <input
-                    type="text"
-                    name="totpCode"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    placeholder="123456"
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value)}
-                    required
-                  />
-                </label>
-              ) : null}
-
-              {error ? (
-                <div className="login-error" role="alert">
-                  {error}
-                </div>
-              ) : null}
-
-              <button className="btn btn-primary" type="submit" disabled={submitting}>
-                {submitting ? 'A autenticar…' : 'Entrar'}
-              </button>
-
-              {oidcProviderName ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={submitting}
-                  onClick={() => signIn('oidc', { callbackUrl })}
-                >
-                  {oidcProviderName}
-                </button>
-              ) : null}
-            </form>
-
-            <div className="login-hints mono" style={{ marginTop: 20 }}>
-              <div style={{ color: 'var(--trust)' }}>
-                ● KDF scrypt (N=16384) + CSPRNG 16-Byte Salt · MFA TOTP RFC 6238
-              </div>
-              <div style={{ marginTop: 6, color: 'var(--text-secondary)' }}>
-                {oidcProviderName
-                  ? `SSO OIDC ativo (${oidcProviderName}) com PKCE/Nonce.`
-                  : 'OIDC SSO enterprise ativa-se automaticamente ao configurar OIDC_ISSUER/CLIENT_ID/SECRET.'}
+          <TiltCard maxTilt={5}>
+            <div className="hero-3d-stage">
+              <ThreeDHeroObject />
+              <div className="hero-3d-caption mono">
+                <span>● Núcleo 3D Interativo (Arraste para rodar)</span>
+                <span>PEP + Ed25519</span>
               </div>
             </div>
-          </>
-        ) : (
-          <>
-            <h1 style={{ margin: '0 0 8px', fontSize: 24, letterSpacing: '-0.03em' }}>
-              Registar Organização SaaS
-            </h1>
-            <p style={{ margin: '0 0 18px', color: 'var(--text-secondary)', fontSize: 14 }}>
-              Cria um Tenant isolado com 3 ambientes (Dev/Staging/Prod), Cofre BYOK AES-256-GCM e
-              agente Security PR Auditor pronto a usar.
-            </p>
+          </TiltCard>
 
-            <form className="login-form" onSubmit={onRegisterSubmit}>
-              <label className="field">
-                <span>Seu Nome Completo</span>
-                <input
-                  type="text"
-                  name="fullName"
-                  placeholder="Ana Silva (CISO)"
-                  value={regName}
-                  onChange={(e) => setRegName(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Nome da Empresa / Organização</span>
-                <input
-                  type="text"
-                  name="organizationName"
-                  placeholder="Fintech Europeia S.A."
-                  value={regOrgName}
-                  onChange={(e) => setRegOrgName(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Email Corporativo</span>
-                <input
-                  type="email"
-                  name="registerEmail"
-                  placeholder="ana.silva@fintech.pt"
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Password (mín. 8 caracteres · KDF scrypt)</span>
-                <input
-                  type="password"
-                  name="registerPassword"
-                  placeholder="••••••••••••"
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  minLength={8}
-                  required
-                />
-              </label>
-              <div className="field">
-                <span>Plano Inicial (Provisionamento Seguro)</span>
-                <div className="badge trust" style={{ padding: '10px 12px' }}>
-                  Starter ($99/mês · 100 Governed Runs) — Upgrade via Stripe Checkout em Settings
+          <div className="login-pillars">
+            <TiltCard maxTilt={8}>
+              <div className="login-pillar-card">
+                <strong>9-Rule PEP Engine</strong>
+                <span>Avaliação determinística com aprovação Four-Eyes HITL</span>
+              </div>
+            </TiltCard>
+            <TiltCard maxTilt={8}>
+              <div className="login-pillar-card">
+                <strong>BYOK AES-256-GCM</strong>
+                <span>Segredos cifrados por tenant + PostgreSQL RLS ativo</span>
+              </div>
+            </TiltCard>
+            <TiltCard maxTilt={8}>
+              <div className="login-pillar-card">
+                <strong>Ed25519 + RGPD</strong>
+                <span>Provas imutáveis, MFA TOTP e portabilidade completa</span>
+              </div>
+            </TiltCard>
+          </div>
+        </section>
+
+        <div className="login-auth-column">
+          <TiltCard maxTilt={3}>
+            <div className="login-panel">
+              <div className="brand" style={{ marginBottom: 16 }}>
+                <div className="brand-name">
+                  <span className="brand-mark" />
+                  AI Forge
                 </div>
+                <div className="brand-sub">Trust · Release · Evidence · Multi-Tenant SaaS</div>
               </div>
 
-              {error ? (
-                <div className="login-error" role="alert">
-                  {error}
-                </div>
-              ) : null}
+              <div className="login-tabs">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${mode === 'login' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                  }}
+                >
+                  Sessão Existente
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${mode === 'register' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                  }}
+                >
+                  Criar Empresa (Self-Serve SaaS)
+                </button>
+              </div>
 
-              {regSuccess ? (
-                <div className="badge trust" style={{ padding: 10 }}>
-                  {regSuccess}
-                </div>
-              ) : null}
+              {mode === 'login' ? (
+                <>
+                  <h1 style={{ margin: '0 0 8px', fontSize: 23, letterSpacing: '-0.03em' }}>
+                    Entrar
+                  </h1>
+                  <p style={{ margin: '0 0 18px', color: 'var(--text-secondary)', fontSize: 13.5 }}>
+                    Autenticação protegida por KDF scrypt + cookies HttpOnly. Registe a sua própria
+                    empresa na aba acima ou use uma conta do workspace.
+                  </p>
 
-              <button className="btn btn-primary" type="submit" disabled={submitting}>
-                {submitting ? 'A provisionar Tenant…' : 'Criar Empresa & Entrar'}
-              </button>
-            </form>
-          </>
-        )}
+                  <form className="login-form" onSubmit={onSubmit}>
+                    <label className="field">
+                      <span>Email Corporativo</span>
+                      <input
+                        type="email"
+                        name="email"
+                        autoComplete="username"
+                        placeholder="nome@empresa.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Password</span>
+                      <input
+                        type="password"
+                        name="password"
+                        autoComplete="current-password"
+                        placeholder="••••••••••••"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                      />
+                    </label>
+
+                    {mfaRequired ? (
+                      <label className="field">
+                        <span>Código MFA (TOTP · 6 dígitos)</span>
+                        <input
+                          type="text"
+                          name="totpCode"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          placeholder="123456"
+                          value={totpCode}
+                          onChange={(e) => setTotpCode(e.target.value)}
+                          required
+                        />
+                      </label>
+                    ) : null}
+
+                    {error ? (
+                      <div className="login-error" role="alert">
+                        {error}
+                      </div>
+                    ) : null}
+
+                    <button className="btn btn-primary" type="submit" disabled={submitting}>
+                      {submitting ? 'A autenticar…' : 'Entrar'}
+                    </button>
+
+                    {oidcProviderName ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={submitting}
+                        onClick={() => signIn('oidc', { callbackUrl })}
+                      >
+                        {oidcProviderName}
+                      </button>
+                    ) : null}
+                  </form>
+
+                  <div className="login-hints mono" style={{ marginTop: 18 }}>
+                    <div style={{ color: 'var(--trust)' }}>
+                      ● KDF scrypt (N=16384) + CSPRNG 16-Byte Salt · MFA TOTP RFC 6238
+                    </div>
+                    <div style={{ marginTop: 6, color: 'var(--text-secondary)' }}>
+                      {oidcProviderName
+                        ? `SSO OIDC ativo (${oidcProviderName}) com PKCE/Nonce.`
+                        : 'OIDC SSO enterprise ativa-se automaticamente ao configurar OIDC_ISSUER/CLIENT_ID/SECRET.'}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h1 style={{ margin: '0 0 8px', fontSize: 23, letterSpacing: '-0.03em' }}>
+                    Registar Organização SaaS
+                  </h1>
+                  <p style={{ margin: '0 0 16px', color: 'var(--text-secondary)', fontSize: 13.5 }}>
+                    Cria um Tenant isolado com 3 ambientes (Dev/Staging/Prod), Cofre BYOK AES-256-GCM
+                    e agente Security PR Auditor pronto a usar.
+                  </p>
+
+                  <form className="login-form" onSubmit={onRegisterSubmit}>
+                    <label className="field">
+                      <span>Seu Nome Completo</span>
+                      <input
+                        type="text"
+                        name="fullName"
+                        placeholder="Ana Silva (CISO)"
+                        value={regName}
+                        onChange={(e) => setRegName(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Nome da Empresa / Organização</span>
+                      <input
+                        type="text"
+                        name="organizationName"
+                        placeholder="Fintech Europeia S.A."
+                        value={regOrgName}
+                        onChange={(e) => setRegOrgName(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Email Corporativo</span>
+                      <input
+                        type="email"
+                        name="registerEmail"
+                        placeholder="ana.silva@fintech.pt"
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Password (mín. 8 caracteres · KDF scrypt)</span>
+                      <input
+                        type="password"
+                        name="registerPassword"
+                        placeholder="••••••••••••"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        minLength={8}
+                        required
+                      />
+                    </label>
+                    <div className="field">
+                      <span>Plano Inicial (Provisionamento Seguro)</span>
+                      <div className="login-plan-callout">
+                        <strong>Starter ($99/mês · 100 Governed Runs)</strong>
+                        <span>Upgrade imediato via Stripe Checkout disponível em Settings.</span>
+                      </div>
+                    </div>
+
+                    {error ? (
+                      <div className="login-error" role="alert">
+                        {error}
+                      </div>
+                    ) : null}
+
+                    {regSuccess ? (
+                      <div className="login-plan-callout">{regSuccess}</div>
+                    ) : null}
+
+                    <button className="btn btn-primary" type="submit" disabled={submitting}>
+                      {submitting ? 'A provisionar Tenant…' : 'Criar Empresa & Entrar'}
+                    </button>
+                  </form>
+                </>
+              )}
+            </div>
+          </TiltCard>
+        </div>
       </div>
     </div>
   );
@@ -331,8 +395,10 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="login-page">
-          <div className="login-panel panel">A carregar…</div>
+        <div className="login-stage">
+          <div className="login-panel" style={{ maxWidth: 440 }}>
+            A carregar…
+          </div>
         </div>
       }
     >

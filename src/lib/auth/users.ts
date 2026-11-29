@@ -1036,11 +1036,11 @@ export async function exportUserRgpdData(ctx: AuthContext) {
     account: user
       ? toPublicMember(user)
       : {
-          id: ctx.userId,
-          email: ctx.email,
-          role: ctx.role,
-          organizationId: ctx.organizationId,
-        },
+        id: ctx.userId,
+        email: ctx.email,
+        role: ctx.role,
+        organizationId: ctx.organizationId,
+      },
     organization: org,
     workspaces,
     auditTrailEntries: personalAudits,
