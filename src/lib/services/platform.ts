@@ -28,8 +28,8 @@ import { EvidenceBundleBuilder } from '../domain/evidence/bundle';
 import { listSpansByTraceId, recordSpan } from '../telemetry/tracer';
 import { buildExecutiveAuditReport } from '../domain/reports/executive-audit-report';
 import {
-  getTenantSaasConfig,
-  getDecryptedTenantSecret,
+  getTenantSaasConfigAsync,
+  getDecryptedTenantSecretAsync,
   dispatchGovernanceWebhookAlert,
 } from '../security/vault';
 
@@ -444,7 +444,7 @@ export async function getReleaseService(ctx: AuthContext, agentId: string, relea
 }
 
 export async function enforceTenantMonthlyQuota(ctx: AuthContext): Promise<void> {
-  const cfg = getTenantSaasConfig(ctx.organizationId);
+  const cfg = await getTenantSaasConfigAsync(ctx.organizationId);
   const store = await getStore();
   const workspaces = await store.listWorkspaces(ctx.organizationId);
   const wsIds = new Set(workspaces.map((w) => w.id));
@@ -758,7 +758,7 @@ export async function decideApprovalService(
       const draftBody = `### 🛡️ AI Forge Governed Security Audit Review\n**Repository:** \`${resource}\` · **Run:** \`${run.id}\` · **Approved By:** \`${ctx.userId}\`\n\n${findingsMarkdown}\n\n---\n_Attested with Ed25519 + SHA-256 Evidence Bundle (\`${bundleDigest.slice(0, 26)}…\`)_`;
 
       const vaultGithubToken =
-        getDecryptedTenantSecret(existing.organizationId, 'githubToken') ??
+        (await getDecryptedTenantSecretAsync(existing.organizationId, 'githubToken')) ??
         process.env.GITHUB_TOKEN ??
         undefined;
 
@@ -1766,7 +1766,7 @@ export async function generateExecutiveAuditReportService(ctx: AuthContext, runI
   }
 
   const release = await store.getRelease(selected.run.agentReleaseId);
-  const tenantCfg = getTenantSaasConfig(ctx.organizationId);
+  const tenantCfg = await getTenantSaasConfigAsync(ctx.organizationId);
 
   const report = buildExecutiveAuditReport({
     organizationId: ctx.organizationId,

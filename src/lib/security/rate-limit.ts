@@ -4,6 +4,8 @@
  * expired-bucket pruning to prevent unbounded memory growth.
  */
 
+import { isPrismaPersistenceActive, prisma } from '../db';
+
 export interface RateLimitConfig {
   windowMs: number;
   maxRequests: number;
@@ -75,6 +77,51 @@ export function checkRateLimit(
     resetAt: new Date(existing.resetTime).toISOString(),
     limitKey,
   };
+}
+
+export async function checkRateLimitAsync(
+  params: {
+    userId: string;
+    organizationId: string;
+    endpoint: string;
+  },
+  config: RateLimitConfig = DEFAULT_CONFIG
+): Promise<RateLimitResult> {
+  if (!isPrismaPersistenceActive()) {
+    return checkRateLimit(params, config);
+  }
+
+  const limitKey = `${params.organizationId}:${params.userId}:${params.endpoint}`;
+  const nowMs = Date.now();
+  const now = new Date(nowMs);
+  const nextReset = new Date(nowMs + config.windowMs);
+
+  try {
+    const entry = await prisma.$transaction(async (tx) => {
+      const existing = await tx.rateLimitEntry.findUnique({ where: { limitKey } });
+      if (!existing || now >= existing.resetAt) {
+        return tx.rateLimitEntry.upsert({
+          where: { limitKey },
+          update: { count: 1, resetAt: nextReset },
+          create: { limitKey, count: 1, resetAt: nextReset },
+        });
+      }
+      return tx.rateLimitEntry.update({
+        where: { limitKey },
+        data: { count: { increment: 1 } },
+      });
+    });
+
+    const allowed = entry.count <= config.maxRequests;
+    return {
+      allowed,
+      remaining: Math.max(0, config.maxRequests - entry.count),
+      resetAt: entry.resetAt.toISOString(),
+      limitKey,
+    };
+  } catch {
+    return checkRateLimit(params, config);
+  }
 }
 
 export function resetRateLimits(): void {

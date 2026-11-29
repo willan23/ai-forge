@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { prisma } from '../db';
+import { prisma, withSystemAuthRls, withTenantRls } from '../db';
 import { computeDigest } from '../domain/manifest/digest';
 import type { AgentManifest } from '../domain/manifest/schema';
 import { getDemoAgent, DEMO_ORG, DEMO_WORKSPACE } from '../../fixtures/demo-agents';
@@ -57,158 +57,214 @@ function mapAgent(a: {
 
 export class PrismaStore implements ForgeStore {
   readonly mode = 'prisma' as const;
+  private workspaceOrgMap = new Map<string, string>();
+  private agentOrgMap = new Map<string, string>();
+
+  private async runInWorkspaceRls<T>(
+    workspaceId: string,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>
+  ): Promise<T> {
+    let orgId = this.workspaceOrgMap.get(workspaceId);
+    if (!orgId) {
+      const ws = await withSystemAuthRls((tx) =>
+        tx.workspace.findUnique({ where: { id: workspaceId }, select: { organizationId: true } })
+      );
+      if (ws) {
+        orgId = ws.organizationId;
+        this.workspaceOrgMap.set(workspaceId, orgId);
+      }
+    }
+    return orgId ? withTenantRls(orgId, fn) : withSystemAuthRls(fn);
+  }
+
+  private async runInAgentRls<T>(
+    agentId: string,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>
+  ): Promise<T> {
+    let orgId = this.agentOrgMap.get(agentId);
+    if (!orgId) {
+      const ag = await withSystemAuthRls((tx) =>
+        tx.agent.findUnique({
+          where: { id: agentId },
+          select: { workspaceId: true, workspace: { select: { organizationId: true } } },
+        })
+      );
+      if (ag) {
+        orgId = ag.workspace.organizationId;
+        this.workspaceOrgMap.set(ag.workspaceId, orgId);
+        this.agentOrgMap.set(agentId, orgId);
+      }
+    }
+    return orgId ? withTenantRls(orgId, fn) : withSystemAuthRls(fn);
+  }
 
   async ensureSeed(): Promise<void> {
-    const existing = await prisma.organization.findUnique({ where: { slug: DEMO_ORG.slug } });
-    if (existing) {
-      const agent = await prisma.agent.findFirst({
-        where: { workspaceId: DEMO_WORKSPACE.id, slug: 'security-pr-auditor' },
+    this.workspaceOrgMap.set(DEMO_WORKSPACE.id, DEMO_ORG.id);
+    this.agentOrgMap.set(getDemoAgent().id, DEMO_ORG.id);
+
+    await withTenantRls(DEMO_ORG.id, async (tx) => {
+      const existing = await tx.organization.findUnique({ where: { slug: DEMO_ORG.slug } });
+      if (existing) {
+        const agent = await tx.agent.findFirst({
+          where: { workspaceId: DEMO_WORKSPACE.id, slug: 'security-pr-auditor' },
+        });
+        if (agent) return;
+      }
+
+      const demo = getDemoAgent();
+      const { lockfile, releaseDigest, manifestDigest, policyDigest } = buildLockfile({
+        manifest: demo.manifest,
+        policySource: demo.policySource,
+        createdAt: '2026-01-01T00:00:00.000Z',
       });
-      if (agent) return;
-    }
 
-    const demo = getDemoAgent();
-    const { lockfile, releaseDigest, manifestDigest, policyDigest } = buildLockfile({
-      manifest: demo.manifest,
-      policySource: demo.policySource,
-      createdAt: '2026-01-01T00:00:00.000Z',
-    });
+      await tx.organization.upsert({
+        where: { slug: DEMO_ORG.slug },
+        update: {},
+        create: {
+          id: DEMO_ORG.id,
+          name: DEMO_ORG.name,
+          slug: DEMO_ORG.slug,
+          plan: DEMO_ORG.plan,
+        },
+      });
 
-    await prisma.organization.upsert({
-      where: { slug: DEMO_ORG.slug },
-      update: {},
-      create: {
-        id: DEMO_ORG.id,
-        name: DEMO_ORG.name,
-        slug: DEMO_ORG.slug,
-        plan: DEMO_ORG.plan,
-      },
-    });
-
-    await prisma.workspace.upsert({
-      where: {
-        organizationId_name_environment: {
+      await tx.workspace.upsert({
+        where: {
+          organizationId_name_environment: {
+            organizationId: DEMO_ORG.id,
+            name: DEMO_WORKSPACE.name,
+            environment: DEMO_WORKSPACE.environment,
+          },
+        },
+        update: {},
+        create: {
+          id: DEMO_WORKSPACE.id,
           organizationId: DEMO_ORG.id,
           name: DEMO_WORKSPACE.name,
           environment: DEMO_WORKSPACE.environment,
         },
-      },
-      update: {},
-      create: {
-        id: DEMO_WORKSPACE.id,
-        organizationId: DEMO_ORG.id,
-        name: DEMO_WORKSPACE.name,
-        environment: DEMO_WORKSPACE.environment,
-      },
-    });
+      });
 
-    for (const [slug, contract, digest] of [
-      ['github-pr-reader', demo.contracts.github, demo.contracts.digests.githubPrReader],
-      ['dependency-vulnerability-db', demo.contracts.vuln, demo.contracts.digests.vulnLookup],
-      ['github-draft-comment', demo.contracts.draft, demo.contracts.digests.draftComment],
-    ] as const) {
-      await prisma.capabilityContract.upsert({
-        where: {
-          workspaceId_slug_version: {
+      for (const [slug, contract, digest] of [
+        ['github-pr-reader', demo.contracts.github, demo.contracts.digests.githubPrReader],
+        ['dependency-vulnerability-db', demo.contracts.vuln, demo.contracts.digests.vulnLookup],
+        ['github-draft-comment', demo.contracts.draft, demo.contracts.digests.draftComment],
+      ] as const) {
+        await tx.capabilityContract.upsert({
+          where: {
+            workspaceId_slug_version: {
+              workspaceId: DEMO_WORKSPACE.id,
+              slug,
+              version: '0.1.0',
+            },
+          },
+          update: { contractJson: toJson(contract), digest, status: 'active' },
+          create: {
             workspaceId: DEMO_WORKSPACE.id,
             slug,
             version: '0.1.0',
+            contractJson: toJson(contract),
+            digest,
+            trustTier: contract.metadata.trustTier,
+            status: 'active',
           },
+        });
+      }
+
+      await tx.policyBundle.upsert({
+        where: {
+          workspaceId_version: { workspaceId: DEMO_WORKSPACE.id, version: '0.1.0' },
         },
-        update: { contractJson: toJson(contract), digest, status: 'active' },
+        update: { source: toJson(demo.policySource), digest: policyDigest },
         create: {
           workspaceId: DEMO_WORKSPACE.id,
-          slug,
           version: '0.1.0',
-          contractJson: toJson(contract),
-          digest,
-          trustTier: contract.metadata.trustTier,
+          source: toJson(demo.policySource),
+          digest: policyDigest,
           status: 'active',
         },
       });
-    }
 
-    await prisma.policyBundle.upsert({
-      where: {
-        workspaceId_version: { workspaceId: DEMO_WORKSPACE.id, version: '0.1.0' },
-      },
-      update: { source: toJson(demo.policySource), digest: policyDigest },
-      create: {
-        workspaceId: DEMO_WORKSPACE.id,
-        version: '0.1.0',
-        source: toJson(demo.policySource),
-        digest: policyDigest,
-        status: 'active',
-      },
-    });
-
-    const agent = await prisma.agent.upsert({
-      where: {
-        workspaceId_slug: { workspaceId: DEMO_WORKSPACE.id, slug: demo.slug },
-      },
-      update: {},
-      create: {
-        id: demo.id,
-        workspaceId: DEMO_WORKSPACE.id,
-        slug: demo.slug,
-        name: demo.name,
-        ownerId: demo.ownerId,
-        status: 'active',
-        killSwitch: false,
-      },
-    });
-
-    let branch = await prisma.agentBranch.findUnique({
-      where: { agentId_name: { agentId: agent.id, name: 'main' } },
-    });
-    if (!branch) {
-      branch = await prisma.agentBranch.create({
-        data: { agentId: agent.id, name: 'main', protected: true },
-      });
-    }
-
-    const existingCommit = await prisma.agentCommit.findFirst({
-      where: { branchId: branch.id, digest: manifestDigest },
-    });
-    const commit =
-      existingCommit ??
-      (await prisma.agentCommit.create({
-        data: {
-          branchId: branch.id,
-          manifestJson: toJson(demo.manifest),
-          message: 'Initial Security PR Auditor manifest',
-          authorId: demo.ownerId,
-          digest: manifestDigest,
+      const agent = await tx.agent.upsert({
+        where: {
+          workspaceId_slug: { workspaceId: DEMO_WORKSPACE.id, slug: demo.slug },
         },
-      }));
+        update: {},
+        create: {
+          id: demo.id,
+          workspaceId: DEMO_WORKSPACE.id,
+          slug: demo.slug,
+          name: demo.name,
+          ownerId: demo.ownerId,
+          status: 'active',
+          killSwitch: false,
+        },
+      });
 
-    await prisma.agentBranch.update({
-      where: { id: branch.id },
-      data: { headCommitId: commit.id },
-    });
+      let branch = await tx.agentBranch.findUnique({
+        where: { agentId_name: { agentId: agent.id, name: 'main' } },
+      });
+      if (!branch) {
+        branch = await tx.agentBranch.create({
+          data: { agentId: agent.id, name: 'main', protected: true },
+        });
+      }
 
-    await prisma.agentRelease.upsert({
-      where: { releaseDigest },
-      update: {},
-      create: {
-        agentId: agent.id,
-        commitId: commit.id,
-        version: demo.manifest.metadata.version,
-        releaseDigest,
-        status: 'published',
-        lockfileJson: toJson(lockfile),
-        policyDigest,
-        signedAt: new Date(),
-      },
+      const existingCommit = await tx.agentCommit.findFirst({
+        where: { branchId: branch.id, digest: manifestDigest },
+      });
+      const commit =
+        existingCommit ??
+        (await tx.agentCommit.create({
+          data: {
+            branchId: branch.id,
+            manifestJson: toJson(demo.manifest),
+            message: 'Initial Security PR Auditor manifest',
+            authorId: demo.ownerId,
+            digest: manifestDigest,
+          },
+        }));
+
+      await tx.agentBranch.update({
+        where: { id: branch.id },
+        data: { headCommitId: commit.id },
+      });
+
+      await tx.agentRelease.upsert({
+        where: { releaseDigest },
+        update: {},
+        create: {
+          agentId: agent.id,
+          commitId: commit.id,
+          version: demo.manifest.metadata.version,
+          releaseDigest,
+          status: 'published',
+          lockfileJson: toJson(lockfile),
+          policyDigest,
+          signedAt: new Date(),
+        },
+      });
     });
   }
 
   async listWorkspaces(organizationId?: string) {
     await this.ensureSeed();
-    const rows = await prisma.workspace.findMany({
-      where: organizationId ? { organizationId } : undefined,
-      orderBy: { createdAt: 'asc' },
-    });
+    const rows = organizationId
+      ? await withTenantRls(organizationId, (tx) =>
+          tx.workspace.findMany({
+            where: { organizationId },
+            orderBy: { createdAt: 'asc' },
+          })
+        )
+      : await withSystemAuthRls((tx) =>
+          tx.workspace.findMany({
+            orderBy: { createdAt: 'asc' },
+          })
+        );
+    for (const w of rows) {
+      this.workspaceOrgMap.set(w.id, w.organizationId);
+    }
     return rows.map((w) => ({
       id: w.id,
       organizationId: w.organizationId,
@@ -219,16 +275,26 @@ export class PrismaStore implements ForgeStore {
 
   async listAgents(workspaceId?: string) {
     await this.ensureSeed();
-    const rows = await prisma.agent.findMany({
-      where: workspaceId ? { workspaceId } : undefined,
-      orderBy: { createdAt: 'desc' },
-    });
+    const rows = workspaceId
+      ? await this.runInWorkspaceRls(workspaceId, (tx) =>
+          tx.agent.findMany({
+            where: { workspaceId },
+            orderBy: { createdAt: 'desc' },
+          })
+        )
+      : await withSystemAuthRls((tx) =>
+          tx.agent.findMany({
+            orderBy: { createdAt: 'desc' },
+          })
+        );
     return rows.map(mapAgent);
   }
 
   async getAgent(agentId: string) {
     await this.ensureSeed();
-    const row = await prisma.agent.findUnique({ where: { id: agentId } });
+    const row = await this.runInAgentRls(agentId, (tx) =>
+      tx.agent.findUnique({ where: { id: agentId } })
+    );
     return row ? mapAgent(row) : null;
   }
 
@@ -238,15 +304,22 @@ export class PrismaStore implements ForgeStore {
     name: string;
     ownerId: string;
   }) {
-    const row = await prisma.agent.create({
-      data: {
-        workspaceId: input.workspaceId,
-        slug: input.slug,
-        name: input.name,
-        ownerId: input.ownerId,
-      },
+    const row = await this.runInWorkspaceRls(input.workspaceId, async (tx) => {
+      const created = await tx.agent.create({
+        data: {
+          workspaceId: input.workspaceId,
+          slug: input.slug,
+          name: input.name,
+          ownerId: input.ownerId,
+        },
+      });
+      await tx.agentBranch.create({
+        data: { agentId: created.id, name: 'main', protected: true },
+      });
+      return created;
     });
-    await this.ensureBranch(row.id, 'main');
+    const orgId = this.workspaceOrgMap.get(input.workspaceId);
+    if (orgId) this.agentOrgMap.set(row.id, orgId);
     return mapAgent(row);
   }
 
@@ -254,7 +327,9 @@ export class PrismaStore implements ForgeStore {
     agentId: string,
     patch: Partial<Pick<StoredAgent, 'name' | 'status' | 'killSwitch'>>
   ) {
-    const row = await prisma.agent.update({ where: { id: agentId }, data: patch });
+    const row = await this.runInAgentRls(agentId, (tx) =>
+      tx.agent.update({ where: { id: agentId }, data: patch })
+    );
     return mapAgent(row);
   }
 
@@ -436,7 +511,9 @@ export class PrismaStore implements ForgeStore {
 
   async listCapabilities(workspaceId: string) {
     await this.ensureSeed();
-    const rows = await prisma.capabilityContract.findMany({ where: { workspaceId } });
+    const rows = await this.runInWorkspaceRls(workspaceId, (tx) =>
+      tx.capabilityContract.findMany({ where: { workspaceId } })
+    );
     return rows.map(
       (c): StoredCapability => ({
         id: c.id,
@@ -453,10 +530,12 @@ export class PrismaStore implements ForgeStore {
 
   async getPolicyBundle(workspaceId: string) {
     await this.ensureSeed();
-    const p = await prisma.policyBundle.findFirst({
-      where: { workspaceId, status: 'active' },
-      orderBy: { createdAt: 'desc' },
-    });
+    const p = await this.runInWorkspaceRls(workspaceId, (tx) =>
+      tx.policyBundle.findFirst({
+        where: { workspaceId, status: 'active' },
+        orderBy: { createdAt: 'desc' },
+      })
+    );
     if (!p) return null;
     return {
       id: p.id,
@@ -470,10 +549,12 @@ export class PrismaStore implements ForgeStore {
 
   async listReleases(agentId: string) {
     await this.ensureSeed();
-    const rows = await prisma.agentRelease.findMany({
-      where: { agentId },
-      orderBy: { createdAt: 'desc' },
-    });
+    const rows = await this.runInAgentRls(agentId, (tx) =>
+      tx.agentRelease.findMany({
+        where: { agentId },
+        orderBy: { createdAt: 'desc' },
+      })
+    );
     return rows.map((r) => this.mapRelease(r));
   }
 
@@ -535,19 +616,29 @@ export class PrismaStore implements ForgeStore {
 
   async listRuns(agentId: string) {
     await this.ensureSeed();
-    const rows = await prisma.run.findMany({
-      where: { agentId },
-      orderBy: { createdAt: 'desc' },
-    });
+    const rows = await this.runInAgentRls(agentId, (tx) =>
+      tx.run.findMany({
+        where: { agentId },
+        orderBy: { createdAt: 'desc' },
+      })
+    );
     return rows.map((r) => this.mapRun(r));
   }
 
   async listAllRuns(workspaceId?: string) {
     await this.ensureSeed();
-    const rows = await prisma.run.findMany({
-      where: workspaceId ? { workspaceId } : undefined,
-      orderBy: { createdAt: 'desc' },
-    });
+    const rows = workspaceId
+      ? await this.runInWorkspaceRls(workspaceId, (tx) =>
+          tx.run.findMany({
+            where: { workspaceId },
+            orderBy: { createdAt: 'desc' },
+          })
+        )
+      : await withSystemAuthRls((tx) =>
+          tx.run.findMany({
+            orderBy: { createdAt: 'desc' },
+          })
+        );
     return Promise.all(rows.map((r) => this.getRun(r.id))).then((res) =>
       res.filter((r): r is StoredRun => r !== null)
     );
@@ -616,22 +707,24 @@ export class PrismaStore implements ForgeStore {
   }
 
   async createRun(input: Omit<StoredRun, 'createdAt'> & { id?: string }) {
-    const r = await prisma.run.create({
-      data: {
-        id: input.id,
-        workspaceId: input.workspaceId,
-        agentId: input.agentId,
-        agentReleaseId: input.agentReleaseId,
-        status: input.status,
-        inputHash: input.inputHash,
-        outputHash: input.outputHash,
-        budgetJson: toJson(input.budgetJson ?? {}),
-        traceId: input.traceId,
-        retryOfRunId: input.retryOfRunId,
-        startedAt: new Date(input.startedAt),
-        endedAt: input.endedAt ? new Date(input.endedAt) : null,
-      },
-    });
+    const r = await this.runInWorkspaceRls(input.workspaceId, (tx) =>
+      tx.run.create({
+        data: {
+          id: input.id,
+          workspaceId: input.workspaceId,
+          agentId: input.agentId,
+          agentReleaseId: input.agentReleaseId,
+          status: input.status,
+          inputHash: input.inputHash,
+          outputHash: input.outputHash,
+          budgetJson: toJson(input.budgetJson ?? {}),
+          traceId: input.traceId,
+          retryOfRunId: input.retryOfRunId,
+          startedAt: new Date(input.startedAt),
+          endedAt: input.endedAt ? new Date(input.endedAt) : null,
+        },
+      })
+    );
     if (input.evidenceBundleJson) {
       await this.addEvidenceArtifact({
         runId: r.id,
@@ -819,10 +912,12 @@ export class PrismaStore implements ForgeStore {
 
   async listApprovals(organizationId: string) {
     await this.ensureSeed();
-    const rows = await prisma.approvalRequest.findMany({
-      where: { organizationId },
-      orderBy: { createdAt: 'desc' },
-    });
+    const rows = await withTenantRls(organizationId, (tx) =>
+      tx.approvalRequest.findMany({
+        where: { organizationId },
+        orderBy: { createdAt: 'desc' },
+      })
+    );
     return rows.map((r) => this.mapApproval(r));
   }
 
@@ -855,24 +950,28 @@ export class PrismaStore implements ForgeStore {
   }
 
   async getApproval(approvalId: string) {
-    const r = await prisma.approvalRequest.findUnique({ where: { id: approvalId } });
+    const r = await withSystemAuthRls((tx) =>
+      tx.approvalRequest.findUnique({ where: { id: approvalId } })
+    );
     return r ? this.mapApproval(r) : null;
   }
 
   async createApproval(input: Omit<StoredApproval, 'updatedAt'> & { id?: string }) {
-    const r = await prisma.approvalRequest.create({
-      data: {
-        id: input.id,
-        organizationId: input.organizationId,
-        resourceType: input.resourceType,
-        resourceId: input.resourceId,
-        requestedBy: input.requestedBy,
-        approverId: input.approverId,
-        decision: input.decision,
-        reason: input.reason ?? input.impactSummary ?? null,
-        expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
-      },
-    });
+    const r = await withTenantRls(input.organizationId, (tx) =>
+      tx.approvalRequest.create({
+        data: {
+          id: input.id,
+          organizationId: input.organizationId,
+          resourceType: input.resourceType,
+          resourceId: input.resourceId,
+          requestedBy: input.requestedBy,
+          approverId: input.approverId,
+          decision: input.decision,
+          reason: input.reason ?? input.impactSummary ?? null,
+          expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+        },
+      })
+    );
     const mapped = this.mapApproval(r);
     mapped.impactSummary = input.impactSummary;
     mapped.permissions = input.permissions;
@@ -880,21 +979,28 @@ export class PrismaStore implements ForgeStore {
   }
 
   async updateApproval(approvalId: string, patch: Partial<StoredApproval>) {
-    const r = await prisma.approvalRequest.update({
-      where: { id: approvalId },
-      data: {
-        decision: patch.decision,
-        reason: patch.reason,
-        approverId: patch.approverId,
-      },
-    });
+    const existing = await this.getApproval(approvalId);
+    if (!existing) throw new Error(`Approval not found: ${approvalId}`);
+    const r = await withTenantRls(existing.organizationId, (tx) =>
+      tx.approvalRequest.update({
+        where: { id: approvalId },
+        data: {
+          decision: patch.decision,
+          reason: patch.reason,
+          approverId: patch.approverId,
+        },
+      })
+    );
     return this.mapApproval(r);
   }
 
   async getWorkspace(workspaceId: string) {
     await this.ensureSeed();
-    const w = await prisma.workspace.findUnique({ where: { id: workspaceId } });
+    const w = await this.runInWorkspaceRls(workspaceId, (tx) =>
+      tx.workspace.findUnique({ where: { id: workspaceId } })
+    );
     if (!w) return null;
+    this.workspaceOrgMap.set(w.id, w.organizationId);
     return {
       id: w.id,
       organizationId: w.organizationId,
@@ -905,7 +1011,9 @@ export class PrismaStore implements ForgeStore {
 
   async getOrganization(organizationId: string) {
     await this.ensureSeed();
-    const o = await prisma.organization.findUnique({ where: { id: organizationId } });
+    const o = await withTenantRls(organizationId, (tx) =>
+      tx.organization.findUnique({ where: { id: organizationId } })
+    );
     if (!o) return null;
     return {
       id: o.id,
@@ -923,50 +1031,57 @@ export class PrismaStore implements ForgeStore {
     ownerId: string;
   }) {
     await this.ensureSeed();
-    const org = await prisma.organization.upsert({
-      where: { slug: input.slug },
-      update: { name: input.name, plan: input.plan ?? 'starter' },
-      create: {
-        id: input.id,
-        name: input.name,
-        slug: input.slug,
-        plan: input.plan ?? 'starter',
-      },
-    });
-    const ws = await prisma.workspace.upsert({
-      where: {
-        organizationId_name_environment: {
-          organizationId: org.id,
+    const { org, ws, agent } = await withTenantRls(input.id, async (tx) => {
+      const orgRow = await tx.organization.upsert({
+        where: { slug: input.slug },
+        update: { name: input.name, plan: input.plan ?? 'starter' },
+        create: {
+          id: input.id,
+          name: input.name,
+          slug: input.slug,
+          plan: input.plan ?? 'starter',
+        },
+      });
+      const wsRow = await tx.workspace.upsert({
+        where: {
+          organizationId_name_environment: {
+            organizationId: orgRow.id,
+            name: `${input.name} (Development)`,
+            environment: 'development',
+          },
+        },
+        update: {},
+        create: {
+          id: `ws_${input.slug}_dev`,
+          organizationId: orgRow.id,
           name: `${input.name} (Development)`,
           environment: 'development',
         },
-      },
-      update: {},
-      create: {
-        id: `ws_${input.slug}_dev`,
-        organizationId: org.id,
-        name: `${input.name} (Development)`,
-        environment: 'development',
-      },
-    });
-    const agent = await prisma.agent.upsert({
-      where: {
-        workspaceId_slug: {
-          workspaceId: ws.id,
-          slug: 'security-pr-auditor',
+      });
+      const agentRow = await tx.agent.upsert({
+        where: {
+          workspaceId_slug: {
+            workspaceId: wsRow.id,
+            slug: 'security-pr-auditor',
+          },
         },
-      },
-      update: {},
-      create: {
-        id: `agent_security_pr_auditor_${input.slug}`,
-        workspaceId: ws.id,
-        slug: 'security-pr-auditor',
-        name: 'Security PR Auditor',
-        ownerId: input.ownerId,
-        status: 'active',
-        killSwitch: false,
-      },
+        update: {},
+        create: {
+          id: `agent_security_pr_auditor_${input.slug}`,
+          workspaceId: wsRow.id,
+          slug: 'security-pr-auditor',
+          name: 'Security PR Auditor',
+          ownerId: input.ownerId,
+          status: 'active',
+          killSwitch: false,
+        },
+      });
+      return { org: orgRow, ws: wsRow, agent: agentRow };
     });
+
+    this.workspaceOrgMap.set(ws.id, org.id);
+    this.agentOrgMap.set(agent.id, org.id);
+
     await this.writeAudit({
       organizationId: org.id,
       actorType: 'user',
@@ -983,6 +1098,19 @@ export class PrismaStore implements ForgeStore {
     };
   }
 
+  async deleteOrganization(organizationId: string): Promise<void> {
+    await this.ensureSeed();
+    await withTenantRls(organizationId, async (tx) => {
+      await tx.organization.deleteMany({ where: { id: organizationId } });
+    });
+    for (const [wsId, oId] of this.workspaceOrgMap.entries()) {
+      if (oId === organizationId) this.workspaceOrgMap.delete(wsId);
+    }
+    for (const [agId, oId] of this.agentOrgMap.entries()) {
+      if (oId === organizationId) this.agentOrgMap.delete(agId);
+    }
+  }
+
   async writeAudit(event: {
     organizationId: string;
     actorType: string;
@@ -993,51 +1121,55 @@ export class PrismaStore implements ForgeStore {
     metadataJson?: unknown;
   }) {
     const timestamp = new Date().toISOString();
-    const prevRow = await prisma.auditLog.findFirst({
-      where: { organizationId: event.organizationId },
-      orderBy: { timestamp: 'desc' },
-    });
-    const previousAuditDigest =
-      (prevRow?.metadataJson as Record<string, unknown> | undefined)?.auditEntryDigest ??
-      'sha256:' + '0'.repeat(64);
-    const auditEntryDigest = computeDigest({
-      organizationId: event.organizationId,
-      actorType: event.actorType,
-      actorId: event.actorId,
-      action: event.action,
-      targetType: event.targetType ?? null,
-      targetId: event.targetId ?? null,
-      previousAuditDigest,
-      timestamp,
-    });
-    const baseMeta =
-      event.metadataJson && typeof event.metadataJson === 'object'
-        ? (event.metadataJson as Record<string, unknown>)
-        : {};
-    await prisma.auditLog.create({
-      data: {
+    await withTenantRls(event.organizationId, async (tx) => {
+      const prevRow = await tx.auditLog.findFirst({
+        where: { organizationId: event.organizationId },
+        orderBy: { timestamp: 'desc' },
+      });
+      const previousAuditDigest =
+        (prevRow?.metadataJson as Record<string, unknown> | undefined)?.auditEntryDigest ??
+        'sha256:' + '0'.repeat(64);
+      const auditEntryDigest = computeDigest({
         organizationId: event.organizationId,
         actorType: event.actorType,
         actorId: event.actorId,
         action: event.action,
-        targetType: event.targetType,
-        targetId: event.targetId,
-        metadataJson: toJson({
-          ...baseMeta,
-          previousAuditDigest,
-          auditEntryDigest,
-        }),
-      },
+        targetType: event.targetType ?? null,
+        targetId: event.targetId ?? null,
+        previousAuditDigest,
+        timestamp,
+      });
+      const baseMeta =
+        event.metadataJson && typeof event.metadataJson === 'object'
+          ? (event.metadataJson as Record<string, unknown>)
+          : {};
+      await tx.auditLog.create({
+        data: {
+          organizationId: event.organizationId,
+          actorType: event.actorType,
+          actorId: event.actorId,
+          action: event.action,
+          targetType: event.targetType,
+          targetId: event.targetId,
+          metadataJson: toJson({
+            ...baseMeta,
+            previousAuditDigest,
+            auditEntryDigest,
+          }),
+        },
+      });
     });
   }
 
   async listAuditLogs(organizationId: string, limit = 50): Promise<StoredAuditLog[]> {
     await this.ensureSeed();
-    const rows = await prisma.auditLog.findMany({
-      where: { organizationId },
-      orderBy: { timestamp: 'desc' },
-      take: limit,
-    });
+    const rows = await withTenantRls(organizationId, (tx) =>
+      tx.auditLog.findMany({
+        where: { organizationId },
+        orderBy: { timestamp: 'desc' },
+        take: limit,
+      })
+    );
     return rows.map((a) => ({
       id: a.id,
       organizationId: a.organizationId,

@@ -19,6 +19,12 @@ import {
   isSafeExternalUrl,
   verifySafeExternalUrlWithDns,
 } from '../adapters/capability/web-search-real';
+import type { Prisma } from '@prisma/client';
+import {
+  isPrismaPersistenceActive,
+  withSystemAuthRls,
+  withTenantRls,
+} from '../db';
 
 export interface EncryptedSecretBlob {
   iv: string;
@@ -349,7 +355,8 @@ export async function dispatchGovernanceWebhookAlert(
   }
 ): Promise<{ sent: boolean; status?: number; mode: string }> {
   const webhookUrl =
-    getDecryptedTenantSecret(organizationId, 'webhookUrl') ?? process.env.AI_FORGE_WEBHOOK_URL;
+    (await getDecryptedTenantSecretAsync(organizationId, 'webhookUrl')) ??
+    process.env.AI_FORGE_WEBHOOK_URL;
   if (!webhookUrl) {
     return { sent: false, mode: 'no_webhook_configured' };
   }
@@ -381,6 +388,299 @@ export async function dispatchGovernanceWebhookAlert(
     return { sent: res.ok, status: res.status, mode: 'live-webhook' };
   } catch {
     return { sent: false, mode: 'webhook_delivery_failed' };
+  }
+}
+
+function normalizePlanTier(tier: string): 'starter' | 'growth' | 'enterprise' {
+  if (tier === 'enterprise' || tier === 'growth' || tier === 'starter') return tier;
+  return 'starter';
+}
+
+function defaultQuotaForTier(tier: 'starter' | 'growth' | 'enterprise'): number {
+  return tier === 'enterprise' ? 10_000 : tier === 'growth' ? 1000 : 100;
+}
+
+export async function getTenantSaasConfigAsync(
+  organizationId: string
+): Promise<TenantSaasConfig> {
+  if (!isPrismaPersistenceActive()) {
+    return getTenantSaasConfig(organizationId);
+  }
+
+  try {
+    return await withTenantRls(organizationId, async (tx) => {
+      const [cfgRow, keyRows] = await Promise.all([
+        tx.tenantVaultConfig.findUnique({ where: { organizationId } }),
+        tx.gatewayApiKey.findMany({
+          where: { organizationId },
+          orderBy: { createdAt: 'desc' },
+        }),
+      ]);
+
+      const apiKeys: GatewayApiKeyRecord[] = keyRows.map((k) => ({
+        id: k.id,
+        name: k.name,
+        organizationId: k.organizationId,
+        prefix: k.prefix,
+        keyHashSha256: k.keyHashSha256,
+        scopes: Array.isArray(k.scopesJson) ? (k.scopesJson as string[]) : [],
+        createdAt: k.createdAt.toISOString(),
+        lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
+        revoked: k.revoked,
+      }));
+
+      if (cfgRow) {
+        const mapped: TenantSaasConfig = {
+          organizationId: cfgRow.organizationId,
+          organizationName: cfgRow.organizationName,
+          planTier: normalizePlanTier(cfgRow.planTier),
+          monthlyRunQuota: cfgRow.monthlyRunQuota,
+          secrets: (cfgRow.secretsJson ?? {}) as TenantSaasConfig['secrets'],
+          apiKeys,
+          updatedAt: cfgRow.updatedAt.toISOString(),
+        };
+        memoryVault.set(organizationId, mapped);
+        return mapped;
+      }
+
+      const orgRow = await tx.organization.findUnique({ where: { id: organizationId } });
+      const fallback = getTenantSaasConfig(organizationId);
+      if (orgRow) {
+        const tier = normalizePlanTier(orgRow.plan === 'community' ? 'starter' : orgRow.plan);
+        const created = await tx.tenantVaultConfig.create({
+          data: {
+            organizationId,
+            organizationName: orgRow.name || fallback.organizationName,
+            planTier: tier,
+            monthlyRunQuota: defaultQuotaForTier(tier),
+            secretsJson: JSON.parse(JSON.stringify(fallback.secrets)) as Prisma.InputJsonValue,
+          },
+        });
+        const mapped: TenantSaasConfig = {
+          organizationId: created.organizationId,
+          organizationName: created.organizationName,
+          planTier: normalizePlanTier(created.planTier),
+          monthlyRunQuota: created.monthlyRunQuota,
+          secrets: (created.secretsJson ?? {}) as TenantSaasConfig['secrets'],
+          apiKeys,
+          updatedAt: created.updatedAt.toISOString(),
+        };
+        memoryVault.set(organizationId, mapped);
+        return mapped;
+      }
+
+      return fallback;
+    });
+  } catch {
+    return getTenantSaasConfig(organizationId);
+  }
+}
+
+export async function updateTenantSaasConfigAsync(
+  organizationId: string,
+  input: {
+    organizationName?: string;
+    planTier?: 'starter' | 'growth' | 'enterprise';
+    secrets?: {
+      githubToken?: string;
+      openaiApiKey?: string;
+      nvidiaApiKey?: string;
+      geminiApiKey?: string;
+      webhookUrl?: string;
+      githubWebhookSecret?: string;
+    };
+  }
+): Promise<TenantSaasConfig> {
+  if (!isPrismaPersistenceActive()) {
+    return updateTenantSaasConfig(organizationId, input);
+  }
+
+  const current = await getTenantSaasConfigAsync(organizationId);
+  const nextOrgName = input.organizationName?.trim() || current.organizationName;
+  const nextPlanTier = input.planTier ?? current.planTier;
+  const nextQuota = input.planTier ? defaultQuotaForTier(input.planTier) : current.monthlyRunQuota;
+  const nextSecrets: TenantSaasConfig['secrets'] = { ...current.secrets };
+
+  if (input.secrets) {
+    if (input.secrets.webhookUrl && input.secrets.webhookUrl.trim().length > 0) {
+      const check = isSafeExternalUrl(input.secrets.webhookUrl.trim());
+      if (!check.safe) {
+        throw new Error(`Invalid webhookUrl (${check.reason}): must be a public HTTPS URL`);
+      }
+    }
+
+    for (const key of [
+      'githubToken',
+      'openaiApiKey',
+      'nvidiaApiKey',
+      'geminiApiKey',
+      'webhookUrl',
+      'githubWebhookSecret',
+    ] as const) {
+      const val = input.secrets[key];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        nextSecrets[key] = encryptSecretAes256Gcm(val.trim());
+      }
+    }
+  }
+
+  const updatedLocal = updateTenantSaasConfig(organizationId, input);
+
+  try {
+    await withTenantRls(organizationId, async (tx) => {
+      const orgExists = await tx.organization.findUnique({ where: { id: organizationId } });
+      if (!orgExists) return;
+      await tx.tenantVaultConfig.upsert({
+        where: { organizationId },
+        update: {
+          organizationName: nextOrgName,
+          planTier: nextPlanTier,
+          monthlyRunQuota: nextQuota,
+          secretsJson: JSON.parse(JSON.stringify(nextSecrets)) as Prisma.InputJsonValue,
+        },
+        create: {
+          organizationId,
+          organizationName: nextOrgName,
+          planTier: nextPlanTier,
+          monthlyRunQuota: nextQuota,
+          secretsJson: JSON.parse(JSON.stringify(nextSecrets)) as Prisma.InputJsonValue,
+        },
+      });
+    });
+  } catch {
+    // Keep memory/disk sync copy updated if DB write falls back
+  }
+
+  return getTenantSaasConfigAsync(organizationId).catch(() => updatedLocal);
+}
+
+export async function getDecryptedTenantSecretAsync(
+  organizationId: string,
+  secretName: keyof TenantSaasConfig['secrets']
+): Promise<string | null> {
+  if (!isPrismaPersistenceActive()) {
+    return getDecryptedTenantSecret(organizationId, secretName);
+  }
+  const cfg = await getTenantSaasConfigAsync(organizationId);
+  const blob = cfg.secrets[secretName];
+  if (!blob) return null;
+  try {
+    return decryptSecretAes256Gcm(blob);
+  } catch {
+    return null;
+  }
+}
+
+export async function createGatewayApiKeyAsync(
+  organizationId: string,
+  name: string,
+  scopes: string[] = ['gateway:authorize', 'gateway:evidence', 'run:execute']
+): Promise<{ rawKey: string; record: GatewayApiKeyRecord }> {
+  const created = createGatewayApiKey(organizationId, name, scopes);
+  if (!isPrismaPersistenceActive()) {
+    return created;
+  }
+
+  try {
+    await withTenantRls(organizationId, async (tx) => {
+      const orgExists = await tx.organization.findUnique({ where: { id: organizationId } });
+      if (!orgExists) return;
+      await tx.gatewayApiKey.create({
+        data: {
+          id: created.record.id,
+          organizationId,
+          name: created.record.name,
+          prefix: created.record.prefix,
+          keyHashSha256: created.record.keyHashSha256,
+          scopesJson: created.record.scopes,
+          createdAt: new Date(created.record.createdAt),
+          revoked: false,
+        },
+      });
+    });
+  } catch {
+    // Ignore DB fallback error
+  }
+  return created;
+}
+
+export async function revokeGatewayApiKeyAsync(
+  organizationId: string,
+  keyId: string
+): Promise<boolean> {
+  const localOk = revokeGatewayApiKey(organizationId, keyId);
+  if (!isPrismaPersistenceActive()) {
+    return localOk;
+  }
+
+  try {
+    const count = await withTenantRls(organizationId, async (tx) => {
+      const res = await tx.gatewayApiKey.updateMany({
+        where: { id: keyId, organizationId },
+        data: { revoked: true },
+      });
+      return res.count;
+    });
+    return count > 0 || localOk;
+  } catch {
+    return localOk;
+  }
+}
+
+export async function validateGatewayApiKeyAsync(
+  rawKey: string
+): Promise<GatewayApiKeyRecord | null> {
+  if (!rawKey.startsWith('aiforge_live_')) return null;
+  if (!isPrismaPersistenceActive()) {
+    return validateGatewayApiKey(rawKey);
+  }
+
+  const candidateHash = createHash('sha256').update(rawKey.trim(), 'utf8').digest('hex');
+  try {
+    const row = await withSystemAuthRls(async (tx) => {
+      const found = await tx.gatewayApiKey.findUnique({
+        where: { keyHashSha256: candidateHash },
+      });
+      if (!found || found.revoked) return null;
+      return tx.gatewayApiKey.update({
+        where: { id: found.id },
+        data: { lastUsedAt: new Date() },
+      });
+    });
+    if (row) {
+      return {
+        id: row.id,
+        name: row.name,
+        organizationId: row.organizationId,
+        prefix: row.prefix,
+        keyHashSha256: row.keyHashSha256,
+        scopes: Array.isArray(row.scopesJson) ? (row.scopesJson as string[]) : [],
+        createdAt: row.createdAt.toISOString(),
+        lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+        revoked: row.revoked,
+      };
+    }
+  } catch {
+    // Fall back to memory check
+  }
+  return validateGatewayApiKey(rawKey);
+}
+
+export async function deleteTenantVaultDataAsync(organizationId: string): Promise<void> {
+  if (memoryVault.size === 0) {
+    loadVaultFromDisk();
+  }
+  memoryVault.delete(organizationId);
+  saveVaultToDisk();
+
+  if (!isPrismaPersistenceActive()) return;
+  try {
+    await withTenantRls(organizationId, async (tx) => {
+      await tx.gatewayApiKey.deleteMany({ where: { organizationId } });
+      await tx.tenantVaultConfig.deleteMany({ where: { organizationId } });
+    });
+  } catch {
+    // Best-effort DB cleanup
   }
 }
 

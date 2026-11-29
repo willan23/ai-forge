@@ -283,6 +283,7 @@ export interface ForgeStore {
     plan?: string;
     ownerId: string;
   }): Promise<{ organization: StoredOrganization; workspace: StoredWorkspace; agent: StoredAgent }>;
+  deleteOrganization(organizationId: string): Promise<void>;
   writeAudit(event: {
     organizationId: string;
     actorType: string;

@@ -1,7 +1,7 @@
 import NextAuth from 'next-auth';
 import { NextResponse } from 'next/server';
 import { authOptions } from '../../../../lib/auth/config';
-import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import { checkRateLimitAsync } from '../../../../lib/security/rate-limit';
 import { getTrustedClientIp } from '../../../../lib/security/http-guards';
 
 const handler = NextAuth(authOptions);
@@ -12,7 +12,7 @@ export async function GET(request: Request, context: unknown) {
 
 export async function POST(request: Request, context: unknown) {
   const clientIp = getTrustedClientIp(request);
-  const rl = checkRateLimit(
+  const rl = await checkRateLimitAsync(
     {
       userId: clientIp,
       organizationId: 'auth_login',

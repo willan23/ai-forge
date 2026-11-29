@@ -756,6 +756,70 @@ export class MemoryStore implements ForgeStore {
     return { organization: org, workspace: devWs, agent };
   }
 
+  async deleteOrganization(organizationId: string): Promise<void> {
+    await this.ensureSeed();
+    const d = db();
+
+    const workspaceIds = new Set<string>();
+    for (const [wsId, ws] of d.workspaces.entries()) {
+      if (ws.organizationId === organizationId) {
+        workspaceIds.add(wsId);
+        d.workspaces.delete(wsId);
+      }
+    }
+
+    for (const [capId, cap] of d.capabilities.entries()) {
+      if (workspaceIds.has(cap.workspaceId)) d.capabilities.delete(capId);
+    }
+    for (const [polId, pol] of d.policies.entries()) {
+      if (workspaceIds.has(pol.workspaceId)) d.policies.delete(polId);
+    }
+
+    const agentIds = new Set<string>();
+    for (const [agentId, agent] of d.agents.entries()) {
+      if (workspaceIds.has(agent.workspaceId)) {
+        agentIds.add(agentId);
+        d.agents.delete(agentId);
+      }
+    }
+
+    const branchIds = new Set<string>();
+    for (const [branchId, branch] of d.branches.entries()) {
+      if (agentIds.has(branch.agentId)) {
+        branchIds.add(branchId);
+        d.branches.delete(branchId);
+      }
+    }
+    for (const [commitId, commit] of d.commits.entries()) {
+      if (branchIds.has(commit.branchId)) d.commits.delete(commitId);
+    }
+    for (const [propId, prop] of d.proposals.entries()) {
+      if (agentIds.has(prop.agentId)) d.proposals.delete(propId);
+    }
+    for (const [relId, rel] of d.releases.entries()) {
+      if (agentIds.has(rel.agentId)) d.releases.delete(relId);
+    }
+
+    const runIds = new Set<string>();
+    for (const [runId, run] of d.runs.entries()) {
+      if (workspaceIds.has(run.workspaceId) || agentIds.has(run.agentId)) {
+        runIds.add(runId);
+        d.runs.delete(runId);
+      }
+    }
+    d.events = d.events.filter((e) => !runIds.has(e.runId));
+    d.decisions = d.decisions.filter((dec) => !runIds.has(dec.runId));
+    d.tools = d.tools.filter((t) => !runIds.has(t.runId));
+    d.artifacts = d.artifacts.filter((art) => !runIds.has(art.runId));
+
+    for (const [appId, app] of d.approvals.entries()) {
+      if (app.organizationId === organizationId) d.approvals.delete(appId);
+    }
+    d.audits = d.audits.filter((a) => a.organizationId !== organizationId);
+    d.orgs.delete(organizationId);
+    persistToDisk();
+  }
+
   async writeAudit(event: {
     organizationId: string;
     actorType: string;

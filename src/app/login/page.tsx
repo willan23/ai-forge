@@ -1,9 +1,8 @@
 'use client';
 
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense } from 'react';
 import { isSafeCallbackPath } from '../../lib/security/http-guards';
 
 function LoginForm() {
@@ -17,6 +16,9 @@ function LoginForm() {
   // Login state (clean production fields — no pre-filled demo credentials)
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
+  const [oidcProviderName, setOidcProviderName] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(
     authError ? 'Credenciais inválidas ou sessão expirada.' : null
@@ -29,10 +31,20 @@ function LoginForm() {
   const [regPassword, setRegPassword] = useState('');
   const [regSuccess, setRegSuccess] = useState<string | null>(null);
 
-  const oidcHint = useMemo(
-    () => 'OIDC/SAML enterprise fica disponível quando OIDC_* estiver configurado.',
-    []
-  );
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/providers')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((providers: Record<string, { id?: string; name?: string }> | null) => {
+        if (active && providers?.oidc) {
+          setOidcProviderName(providers.oidc.name || 'SSO Enterprise (OIDC)');
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -42,10 +54,21 @@ function LoginForm() {
       const result = await signIn('credentials', {
         email,
         password,
+        totpCode: mfaRequired || totpCode.trim() ? totpCode.trim() : undefined,
         redirect: false,
         callbackUrl,
       });
       if (!result || result.error) {
+        if (result?.error === 'mfa_required') {
+          setMfaRequired(true);
+          setError('Autenticação Multifator (MFA) obrigatória. Introduza o código TOTP de 6 dígitos.');
+          return;
+        }
+        if (result?.error === 'invalid_mfa_code') {
+          setMfaRequired(true);
+          setError('Código MFA inválido ou expirado.');
+          return;
+        }
         setError('Email ou password incorrectos.');
         return;
       }
@@ -168,6 +191,23 @@ function LoginForm() {
                 />
               </label>
 
+              {mfaRequired ? (
+                <label className="field">
+                  <span>Código MFA (TOTP · 6 dígitos)</span>
+                  <input
+                    type="text"
+                    name="totpCode"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    placeholder="123456"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    required
+                  />
+                </label>
+              ) : null}
+
               {error ? (
                 <div className="login-error" role="alert">
                   {error}
@@ -177,13 +217,28 @@ function LoginForm() {
               <button className="btn btn-primary" type="submit" disabled={submitting}>
                 {submitting ? 'A autenticar…' : 'Entrar'}
               </button>
+
+              {oidcProviderName ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={submitting}
+                  onClick={() => signIn('oidc', { callbackUrl })}
+                >
+                  {oidcProviderName}
+                </button>
+              ) : null}
             </form>
 
             <div className="login-hints mono" style={{ marginTop: 20 }}>
               <div style={{ color: 'var(--trust)' }}>
-                ● KDF scrypt (N=16384) + CSPRNG 16-Byte Salt · HttpOnly / SameSite=Lax
+                ● KDF scrypt (N=16384) + CSPRNG 16-Byte Salt · MFA TOTP RFC 6238
               </div>
-              <div style={{ marginTop: 6, color: 'var(--text-secondary)' }}>{oidcHint}</div>
+              <div style={{ marginTop: 6, color: 'var(--text-secondary)' }}>
+                {oidcProviderName
+                  ? `SSO OIDC ativo (${oidcProviderName}) com PKCE/Nonce.`
+                  : 'OIDC SSO enterprise ativa-se automaticamente ao configurar OIDC_ISSUER/CLIENT_ID/SECRET.'}
+              </div>
             </div>
           </>
         ) : (

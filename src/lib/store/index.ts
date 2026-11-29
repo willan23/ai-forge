@@ -1,5 +1,6 @@
 import { resolveStoreMode, type ForgeStore } from './types';
 import { MemoryStore } from './memory';
+import { markPrismaDegraded } from '../db';
 
 const globalRef = globalThis as unknown as { __aiForgeStore?: ForgeStore };
 
@@ -22,7 +23,9 @@ export async function getStore(): Promise<ForgeStore> {
       store = new PrismaStore();
       // Probe connectivity
       await store.ensureSeed();
+      markPrismaDegraded(false);
     } catch (err) {
+      markPrismaDegraded(true);
       console.warn(
         '[ai-forge] Prisma store unavailable, falling back to memory:',
         err instanceof Error ? err.message : err

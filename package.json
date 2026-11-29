@@ -26,7 +26,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
@@ -34,7 +34,7 @@
     "prisma": "^6.16.1",
     "tsx": "^4.20.5",
     "typescript": "^5",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "deepmerge-ts": "^8.0.2",

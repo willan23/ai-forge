@@ -3,14 +3,13 @@ import { z } from 'zod';
 import { getStore } from '../../../../lib/store';
 import type { AuthContext } from '../../../../lib/auth/rbac';
 import {
-  getDecryptedTenantSecret,
+  getDecryptedTenantSecretAsync,
   verifyGitHubWebhookSignature,
 } from '../../../../lib/security/vault';
-import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import { claimWebhookEventAsync } from '../../../../lib/billing/stripe';
+import { checkRateLimitAsync } from '../../../../lib/security/rate-limit';
 import { sanitizeApiError } from '../../../../lib/security/http-guards';
 import { executeLiveRepositoryAuditService } from '../../../../lib/services/platform';
-
-const seenDeliveryIds = new Set<string>();
 
 const GitHubWebhookPayloadSchema = z
   .object({
@@ -45,7 +44,7 @@ export async function POST(request: Request) {
       reqUrl.searchParams.get('organizationId')?.trim() ||
       'org_demo_wgf';
 
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitAsync(
       {
         userId: 'github-webhook',
         organizationId,
@@ -67,7 +66,7 @@ export async function POST(request: Request) {
     const deliveryId = request.headers.get('x-github-delivery');
 
     const secret =
-      getDecryptedTenantSecret(organizationId, 'githubWebhookSecret') ??
+      (await getDecryptedTenantSecretAsync(organizationId, 'githubWebhookSecret')) ??
       process.env.GITHUB_WEBHOOK_SECRET;
 
     // Fail-closed HMAC verification (ACH-03 / A45): require secret & valid X-Hub-Signature-256
@@ -89,20 +88,16 @@ export async function POST(request: Request) {
       );
     }
 
-    // Anti-replay deduplication by X-GitHub-Delivery header scoped per tenant
+    // Anti-replay deduplication by X-GitHub-Delivery header scoped per tenant (PostgreSQL + memory)
     const deliveryKey = deliveryId ? `${organizationId}:${deliveryId}` : null;
     if (deliveryKey) {
-      if (seenDeliveryIds.has(deliveryKey)) {
+      const claimed = await claimWebhookEventAsync('github', deliveryKey, organizationId);
+      if (!claimed) {
         return NextResponse.json(
           { error: 'Duplicate webhook delivery (replay blocked)' },
           { status: 409 }
         );
       }
-      if (seenDeliveryIds.size >= 5000) {
-        const oldest = seenDeliveryIds.values().next().value;
-        if (oldest) seenDeliveryIds.delete(oldest);
-      }
-      seenDeliveryIds.add(deliveryKey);
     }
 
     const parsedJson = rawBody ? JSON.parse(rawBody) : {};

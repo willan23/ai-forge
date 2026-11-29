@@ -147,6 +147,11 @@ const SAFE_ERROR_PATTERNS = [
   /^cannot_/i,
   /^member_not_found/i,
   /^registration_unavailable/i,
+  /^mfa_/i,
+  /^password_/i,
+  /^new_password_/i,
+  /^email_/i,
+  /^oidc_/i,
   /required/i,
   /not found/i,
 ];

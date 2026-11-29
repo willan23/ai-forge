@@ -1,8 +1,13 @@
 import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
+import type { OAuthConfig } from 'next-auth/providers/oauth';
 import { scryptSync, timingSafeEqual } from 'node:crypto';
 import { getStore } from '../store';
-import { authenticateRegisteredUser, getActiveUserSessionState } from './users';
+import {
+  authenticateRegisteredUserAsync,
+  getActiveUserSessionStateAsync,
+  resolveOrProvisionOidcUser,
+} from './users';
 
 const PASSWORD_KDF_SALT = 'ai-forge-scrypt-auth-salt-v1';
 
@@ -79,13 +84,14 @@ const DEMO_USERS: Record<
   },
 };
 
-export const authOptions: NextAuthOptions = {
-  providers: [
+export function buildAuthProviders(): NextAuthOptions['providers'] {
+  const providers: NextAuthOptions['providers'] = [
     CredentialsProvider({
-      name: 'Demo Credentials',
+      name: 'Enterprise Credentials',
       credentials: {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
+        totpCode: { label: 'TOTP Code', type: 'text' },
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials.password) return null;
@@ -93,7 +99,36 @@ export const authOptions: NextAuthOptions = {
         const normalizedEmail = credentials.email.toLowerCase().trim();
 
         // 1. Check real registered / invited tenant users first (works in all environments)
-        const registered = authenticateRegisteredUser(normalizedEmail, credentials.password);
+        let registered = null;
+        try {
+          registered = await authenticateRegisteredUserAsync(
+            normalizedEmail,
+            credentials.password,
+            credentials.totpCode
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg === 'mfa_required' || msg === 'invalid_mfa_code') {
+            if (msg === 'invalid_mfa_code') {
+              try {
+                const store = await getStore();
+                await store.writeAudit({
+                  organizationId: 'org_demo_wgf',
+                  actorType: 'user',
+                  actorId: normalizedEmail.slice(0, 64),
+                  action: 'auth.mfa_failed',
+                  targetType: 'session',
+                  metadataJson: { reason: 'invalid_mfa_code' },
+                });
+              } catch {
+                // Ignore audit failure
+              }
+            }
+            throw new Error(msg);
+          }
+          throw err;
+        }
+
         if (registered) {
           try {
             const store = await getStore();
@@ -103,7 +138,7 @@ export const authOptions: NextAuthOptions = {
               actorId: registered.id,
               action: 'auth.login_succeeded',
               targetType: 'session',
-              metadataJson: { role: registered.role },
+              metadataJson: { role: registered.role, mfaEnabled: registered.mfaEnabled },
             });
           } catch {
             // Ignore audit failure
@@ -167,7 +202,38 @@ export const authOptions: NextAuthOptions = {
         };
       },
     }),
-  ],
+  ];
+
+  if (isOidcConfigured()) {
+    const issuer = process.env.OIDC_ISSUER!.replace(/\/+$/, '');
+    const oidcProvider: OAuthConfig<Record<string, unknown>> = {
+      id: 'oidc',
+      name: process.env.OIDC_PROVIDER_NAME?.trim() || 'Enterprise SSO (OIDC)',
+      type: 'oauth',
+      wellKnown: `${issuer}/.well-known/openid-configuration`,
+      authorization: { params: { scope: 'openid email profile' } },
+      idToken: true,
+      checks: ['pkce', 'state', 'nonce'],
+      clientId: process.env.OIDC_CLIENT_ID!,
+      clientSecret: process.env.OIDC_CLIENT_SECRET!,
+      profile(profile) {
+        return {
+          id: String(profile.sub ?? profile.email ?? ''),
+          name:
+            (typeof profile.name === 'string' && profile.name) ||
+            (typeof profile.email === 'string' ? profile.email : 'OIDC User'),
+          email: typeof profile.email === 'string' ? profile.email : null,
+        };
+      },
+    };
+    providers.push(oidcProvider);
+  }
+
+  return providers;
+}
+
+export const authOptions: NextAuthOptions = {
+  providers: buildAuthProviders(),
   session: {
     strategy: 'jwt',
     maxAge: 8 * 60 * 60, // 8 hours absolute session TTL (SEC-07)
@@ -191,6 +257,49 @@ export const authOptions: NextAuthOptions = {
     signIn: '/login',
   },
   callbacks: {
+    async signIn({ user, account, profile }) {
+      if (account?.provider === 'oidc') {
+        const oidcProfile = (profile ?? {}) as Record<string, unknown>;
+        const email =
+          (typeof oidcProfile.email === 'string' ? oidcProfile.email : user.email) ?? '';
+        if (!email || oidcProfile.email_verified === false) {
+          return false;
+        }
+        const resolved = await resolveOrProvisionOidcUser({
+          email,
+          name: typeof oidcProfile.name === 'string' ? oidcProfile.name : user.name,
+          oidcSubject: String(oidcProfile.sub ?? account.providerAccountId ?? email),
+        });
+        if (!resolved) {
+          return false;
+        }
+        const enriched = user as unknown as {
+          id?: string;
+          role?: string;
+          organizationId?: string;
+          tokenVersion?: number;
+        };
+        enriched.id = resolved.id;
+        enriched.role = resolved.role;
+        enriched.organizationId = resolved.organizationId;
+        enriched.tokenVersion = resolved.tokenVersion;
+        try {
+          const store = await getStore();
+          await store.writeAudit({
+            organizationId: resolved.organizationId,
+            actorType: 'user',
+            actorId: resolved.id,
+            action: 'auth.oidc_login_succeeded',
+            targetType: 'session',
+            metadataJson: { role: resolved.role },
+          });
+        } catch {
+          // Ignore audit failure
+        }
+        return true;
+      }
+      return true;
+    },
     async jwt({ token, user }) {
       if (user) {
         const u = user as { role?: string; organizationId?: string; tokenVersion?: number };
@@ -200,7 +309,7 @@ export const authOptions: NextAuthOptions = {
         token.revoked = false;
         token.sub = user.id;
       } else if (token.sub) {
-        const state = getActiveUserSessionState(token.sub);
+        const state = await getActiveUserSessionStateAsync(token.sub);
         if (state) {
           const tokenVer = typeof token.tokenVersion === 'number' ? token.tokenVersion : 1;
           if (!state.active || state.tokenVersion !== tokenVer) {

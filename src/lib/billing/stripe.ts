@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isPrismaPersistenceActive, withSystemAuthRls } from '../db';
 
 export type SaasPlanTier = 'starter' | 'growth' | 'enterprise';
 
@@ -72,6 +73,66 @@ export function isStripeEventReplayed(eventId: string, nowMs = Date.now()): bool
 
 export function resetStripeEventReplayCacheForTests(): void {
   processedStripeEventIds.clear();
+}
+
+export function resetWebhookEventReplayCacheForTests(): void {
+  processedStripeEventIds.clear();
+}
+
+/**
+ * Atomically claims a webhook event ID (Stripe or GitHub) for anti-replay deduplication.
+ * Uses PostgreSQL (`ProcessedWebhookEvent` via `withSystemAuthRls`) when Prisma is active,
+ * and falls back to bounded in-memory TTL deduplication otherwise.
+ * Returns `true` if claimed cleanly (first seen), `false` if replayed.
+ */
+export async function claimWebhookEventAsync(
+  provider: 'stripe' | 'github',
+  eventId: string,
+  organizationId?: string | null,
+  ttlMs = EVENT_REPLAY_TTL_MS
+): Promise<boolean> {
+  const compositeId = `${provider}:${eventId}`;
+  const nowMs = Date.now();
+  const expiresAt = new Date(nowMs + ttlMs);
+
+  if (isPrismaPersistenceActive()) {
+    try {
+      const claimed = await withSystemAuthRls(async (tx) => {
+        const now = new Date(nowMs);
+        await tx.processedWebhookEvent.deleteMany({
+          where: { id: compositeId, expiresAt: { lte: now } },
+        });
+        const existing = await tx.processedWebhookEvent.findUnique({
+          where: { id: compositeId },
+        });
+        if (existing) {
+          return false;
+        }
+        await tx.processedWebhookEvent.create({
+          data: {
+            id: compositeId,
+            provider,
+            organizationId: organizationId ?? null,
+            expiresAt,
+          },
+        });
+        return true;
+      });
+      return claimed;
+    } catch (err) {
+      if (
+        typeof err === 'object' &&
+        err !== null &&
+        'code' in err &&
+        (err as { code?: string }).code === 'P2002'
+      ) {
+        return false;
+      }
+      // Fall through to memory cache on transient connectivity error
+    }
+  }
+
+  return !isStripeEventReplayed(compositeId, nowMs);
 }
 
 /**

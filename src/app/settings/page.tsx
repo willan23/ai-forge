@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { signOut } from 'next-auth/react';
 
 interface ApiKeyItem {
   id: string;
@@ -75,6 +76,23 @@ export default function SaasSettingsPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Account MFA, Password Rotation & RGPD State
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [mfaRoleRecommended, setMfaRoleRecommended] = useState(false);
+  const [oidcConfigured, setOidcConfigured] = useState(false);
+  const [mfaSetupSecret, setMfaSetupSecret] = useState<string | null>(null);
+  const [mfaOtpAuthUri, setMfaOtpAuthUri] = useState<string | null>(null);
+  const [mfaVerifyCode, setMfaVerifyCode] = useState('');
+  const [mfaDisablePassword, setMfaDisablePassword] = useState('');
+  const [mfaDisableCode, setMfaDisableCode] = useState('');
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmation, setDeleteConfirmation] = useState('');
+  const [deleteOrganizationToo, setDeleteOrganizationToo] = useState(false);
+
   useEffect(() => {
     let active = true;
     fetch('/api/settings')
@@ -92,6 +110,21 @@ export default function SaasSettingsPage() {
         if (!active || !data.members) return;
         setTeamMembers(data.members);
       })
+      .catch(() => undefined);
+    fetch('/api/account/mfa')
+      .then((r) => r.json())
+      .then(
+        (data: {
+          mfaEnabled?: boolean;
+          mfaRecommendedForRole?: boolean;
+          oidcConfigured?: boolean;
+        }) => {
+          if (!active || typeof data.mfaEnabled !== 'boolean') return;
+          setMfaEnabled(data.mfaEnabled);
+          setMfaRoleRecommended(Boolean(data.mfaRecommendedForRole));
+          setOidcConfigured(Boolean(data.oidcConfigured));
+        }
+      )
       .catch(() => undefined);
     return () => {
       active = false;
@@ -287,6 +320,120 @@ export default function SaasSettingsPage() {
       setTeamMembers(data.members);
       setStatusMessage(`✓ Acesso revogado para ${targetUserId}`);
     }
+  };
+
+  const handleBeginMfaSetup = async () => {
+    setErrorMessage(null);
+    const res = await fetch('/api/account/mfa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'setup' }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      setErrorMessage(`✗ MFA Setup Error: ${data.error ?? 'Failed'}`);
+      return;
+    }
+    setMfaSetupSecret(data.secret);
+    setMfaOtpAuthUri(data.otpauthUri);
+    setStatusMessage('✓ Segredo TOTP gerado. Adicione na sua app autenticadora e confirme com o código de 6 dígitos.');
+  };
+
+  const handleVerifyEnableMfa = async () => {
+    setErrorMessage(null);
+    const res = await fetch('/api/account/mfa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'verify_enable', code: mfaVerifyCode }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      setErrorMessage(`✗ Verificação MFA falhou: ${data.error ?? 'Invalid code'}`);
+      return;
+    }
+    setMfaEnabled(true);
+    setMfaSetupSecret(null);
+    setMfaOtpAuthUri(null);
+    setMfaVerifyCode('');
+    setStatusMessage('✓ Autenticação Multifator (MFA TOTP RFC 6238) ativada na sua conta.');
+  };
+
+  const handleDisableMfa = async () => {
+    setErrorMessage(null);
+    const res = await fetch('/api/account/mfa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'disable',
+        currentPassword: mfaDisablePassword,
+        code: mfaDisableCode,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      setErrorMessage(`✗ Não foi possível desativar MFA: ${data.error ?? 'Denied'}`);
+      return;
+    }
+    setMfaEnabled(false);
+    setMfaDisablePassword('');
+    setMfaDisableCode('');
+    setStatusMessage('✓ MFA desativado e sessões anteriores invalidadas.');
+  };
+
+  const handleChangePassword = async () => {
+    setErrorMessage(null);
+    const res = await fetch('/api/account/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      setErrorMessage(`✗ Alteração de password falhou: ${data.error ?? 'Failed'}`);
+      return;
+    }
+    setCurrentPassword('');
+    setNewPassword('');
+    setStatusMessage(`✓ Password atualizada (tokenVersion ${data.tokenVersion}). Tokens JWT anteriores foram revogados.`);
+  };
+
+  const handleExportRgpd = async () => {
+    setErrorMessage(null);
+    const res = await fetch('/api/account/export');
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      setErrorMessage(`✗ Falha na exportação RGPD: ${errData.error ?? res.statusText}`);
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'aiforge-rgpd-export.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setStatusMessage('✓ Exportação RGPD JSON transferida.');
+  };
+
+  const handleDeleteAccount = async () => {
+    setErrorMessage(null);
+    const res = await fetch('/api/account/delete', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        currentPassword: deletePassword,
+        confirmation: deleteConfirmation,
+        deleteOrganization: deleteOrganizationToo,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      setErrorMessage(`✗ Eliminação RGPD bloqueada: ${data.error ?? 'Failed'}`);
+      return;
+    }
+    await signOut({ callbackUrl: '/login' });
   };
 
   return (
@@ -874,6 +1021,211 @@ bundle = client.submit_evidence(status="succeeded")`}</pre>
           </div>
         </div>
       </section>
+
+      <div className="grid-2" style={{ marginTop: 18 }}>
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">Autenticação Multifator (MFA TOTP) &amp; Password</h2>
+              <p className="panel-subtitle">
+                Proteção RFC 6238 recomendada para Admin/Owner + rotação de password com revogação
+                imediata de JWT (`tokenVersion`).
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <span className={`badge ${mfaEnabled ? 'trust' : mfaRoleRecommended ? 'warn' : 'info'}`}>
+                {mfaEnabled ? 'MFA Active' : mfaRoleRecommended ? 'MFA Recommended (Admin)' : 'MFA Off'}
+              </span>
+              <span className={`badge ${oidcConfigured ? 'trust' : 'info'}`}>
+                {oidcConfigured ? 'OIDC SSO Active' : 'OIDC Env Ready'}
+              </span>
+            </div>
+          </div>
+
+          {!mfaEnabled ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleBeginMfaSetup}>
+                Configure TOTP Authenticator (MFA)
+              </button>
+              {mfaSetupSecret && (
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 6,
+                    border: '1px solid var(--trust-border)',
+                    background: 'var(--trust-bg)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>
+                    Segredo Base32 (1Password / Google Authenticator / Authy):
+                  </div>
+                  <code className="mono" style={{ fontSize: 13, color: '#2dd4bf' }}>
+                    {mfaSetupSecret}
+                  </code>
+                  {mfaOtpAuthUri && (
+                    <div className="mono" style={{ fontSize: 11, wordBreak: 'break-all', color: 'var(--text-secondary)' }}>
+                      {mfaOtpAuthUri}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      aria-label="Código TOTP de verificação"
+                      placeholder="123456"
+                      maxLength={6}
+                      value={mfaVerifyCode}
+                      onChange={(e) => setMfaVerifyCode(e.target.value)}
+                      style={{
+                        flex: 1,
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-strong)',
+                        borderRadius: 6,
+                        color: 'var(--text)',
+                        padding: '8px 10px',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleVerifyEnableMfa}
+                    >
+                      Verify &amp; Enable MFA
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-elevated)',
+                marginBottom: 16,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <strong style={{ fontSize: 13 }}>Disable MFA (requires current password + TOTP code)</strong>
+              <div className="grid-2">
+                <input
+                  type="password"
+                  placeholder="Current Password"
+                  value={mfaDisablePassword}
+                  onChange={(e) => setMfaDisablePassword(e.target.value)}
+                />
+                <input
+                  type="text"
+                  placeholder="6-digit TOTP"
+                  maxLength={6}
+                  value={mfaDisableCode}
+                  onChange={(e) => setMfaDisableCode(e.target.value)}
+                />
+              </div>
+              <button type="button" className="btn btn-danger btn-sm" onClick={handleDisableMfa}>
+                Disable TOTP MFA
+              </button>
+            </div>
+          )}
+
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <strong style={{ fontSize: 13.5 }}>Rotate Account Password</strong>
+            <div className="grid-2">
+              <label className="field">
+                <span>Current Password</span>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>New Password (min 8 chars)</span>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                />
+              </label>
+            </div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleChangePassword}>
+              Update Password &amp; Rotate Session Token
+            </button>
+          </div>
+        </section>
+
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">Privacidade &amp; Direitos RGPD / GDPR (Art. 15 / 17 / 20)</h2>
+              <p className="panel-subtitle">
+                Portabilidade de dados pessoais em JSON sanitizado e direito ao apagamento de conta
+                ou tenant completo.
+              </p>
+            </div>
+            <span className="badge trust">RGPD Ready</span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <button type="button" className="btn btn-secondary" onClick={handleExportRgpd}>
+              Export Personal Data &amp; Audit Trail (JSON)
+            </button>
+
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 6,
+                border: '1px solid var(--danger-border)',
+                background: 'rgba(239, 68, 68, 0.06)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <strong style={{ color: '#f87171', fontSize: 13.5 }}>
+                Danger Zone · Permanent Account Erasure
+              </strong>
+              <div className="grid-2">
+                <label className="field">
+                  <span>Current Password</span>
+                  <input
+                    type="password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Type DELETE to confirm</span>
+                  <input
+                    type="text"
+                    placeholder="DELETE"
+                    value={deleteConfirmation}
+                    onChange={(e) => setDeleteConfirmation(e.target.value)}
+                  />
+                </label>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                <input
+                  type="checkbox"
+                  checked={deleteOrganizationToo}
+                  onChange={(e) => setDeleteOrganizationToo(e.target.checked)}
+                />
+                <span>
+                  Delete entire Tenant Organization, Vault keys &amp; workspaces (required if you
+                  are the sole active Admin)
+                </span>
+              </label>
+              <button type="button" className="btn btn-danger btn-sm" onClick={handleDeleteAccount}>
+                Permanently Delete Account
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

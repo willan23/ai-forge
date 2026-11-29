@@ -33,8 +33,10 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Supply Chain Security Audit (Production Dependencies)
-        run: npm audit --omit=dev --audit-level=high
+      - name: Supply Chain Security Audit (Production & Dev Dependencies)
+        run: |
+          npm audit --omit=dev --audit-level=high
+          npm audit --audit-level=high
 
       - name: Generate Prisma Client
         run: npx prisma generate
@@ -45,7 +47,7 @@ jobs:
       - name: ESLint Static Analysis
         run: npm run lint
 
-      - name: Vitest Unit, Integration & Security Suite (11 Suites / 57 Tests)
+      - name: Vitest Unit, Integration & Security Suite (12 Suites)
         env:
           AI_FORGE_STORE: memory
           AUTH_SECRET: ci-test-auth-secret-32-bytes-minimum-length-key

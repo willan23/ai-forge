@@ -4,12 +4,12 @@ import { getAuthContext } from '../../../lib/auth/session';
 import { assertPermission } from '../../../lib/auth/rbac';
 import {
   inviteOrganizationMember,
-  listOrganizationMembers,
+  listOrganizationMembersAsync,
   revokeOrganizationMember,
   updateOrganizationMemberRole,
 } from '../../../lib/auth/users';
-import { getTenantSaasConfig } from '../../../lib/security/vault';
-import { checkRateLimit } from '../../../lib/security/rate-limit';
+import { getTenantSaasConfigAsync } from '../../../lib/security/vault';
+import { checkRateLimitAsync } from '../../../lib/security/rate-limit';
 import { assertCsrfOrigin, sanitizeApiError } from '../../../lib/security/http-guards';
 
 const TeamActionSchema = z
@@ -27,7 +27,7 @@ export async function GET() {
   try {
     const ctx = await getAuthContext();
     assertPermission(ctx, 'agent:read');
-    const rl = checkRateLimit({
+    const rl = await checkRateLimitAsync({
       userId: ctx.userId,
       organizationId: ctx.organizationId,
       endpoint: 'GET:/api/team',
@@ -35,7 +35,7 @@ export async function GET() {
     if (!rl.allowed) {
       return NextResponse.json({ error: 'rate_limit_exceeded' }, { status: 429 });
     }
-    const members = listOrganizationMembers(ctx.organizationId);
+    const members = await listOrganizationMembersAsync(ctx.organizationId);
     return NextResponse.json({ members });
   } catch (e) {
     const msg = sanitizeApiError(e, 'Failed to list team members');
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     const ctx = await getAuthContext();
     assertPermission(ctx, 'policy:write');
 
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitAsync(
       {
         userId: ctx.userId,
         organizationId: ctx.organizationId,
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
     }
 
     const body = TeamActionSchema.parse(await request.json());
-    const tenantCfg = getTenantSaasConfig(ctx.organizationId);
+    const tenantCfg = await getTenantSaasConfigAsync(ctx.organizationId);
 
     if (body.action === 'invite') {
       if (!body.email || !body.name || !body.role || !body.temporaryPassword) {
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
         temporaryPassword: body.temporaryPassword,
       });
       return NextResponse.json(
-        { member: created, members: listOrganizationMembers(ctx.organizationId) },
+        { member: created, members: await listOrganizationMembersAsync(ctx.organizationId) },
         { status: 201 }
       );
     }
@@ -102,7 +102,7 @@ export async function POST(request: Request) {
       });
       return NextResponse.json({
         member: updated,
-        members: listOrganizationMembers(ctx.organizationId),
+        members: await listOrganizationMembersAsync(ctx.organizationId),
       });
     }
 
@@ -117,7 +117,7 @@ export async function POST(request: Request) {
       });
       return NextResponse.json({
         revoked: body.targetUserId,
-        members: listOrganizationMembers(ctx.organizationId),
+        members: await listOrganizationMembersAsync(ctx.organizationId),
       });
     }
 

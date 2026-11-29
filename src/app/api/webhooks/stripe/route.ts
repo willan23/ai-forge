@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
-  isStripeEventReplayed,
+  claimWebhookEventAsync,
   resolveStripeWebhookSecret,
   verifyStripeWebhookSignature,
 } from '../../../../lib/billing/stripe';
-import { updateTenantSaasConfig } from '../../../../lib/security/vault';
+import { updateTenantSaasConfigAsync } from '../../../../lib/security/vault';
 import { getStore } from '../../../../lib/store';
-import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import { checkRateLimitAsync } from '../../../../lib/security/rate-limit';
 import {
   getTrustedClientIp,
   sanitizeApiError,
@@ -39,7 +39,7 @@ const StripeEventSchema = z.object({
 export async function POST(request: Request) {
   try {
     const clientIp = getTrustedClientIp(request);
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitAsync(
       {
         userId: clientIp,
         organizationId: 'stripe_webhook',
@@ -79,7 +79,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'checkout_session_not_paid' }, { status: 400 });
     }
 
-    if (isStripeEventReplayed(parsed.id)) {
+    const claimed = await claimWebhookEventAsync('stripe', parsed.id, organizationId);
+    if (!claimed) {
       return NextResponse.json(
         { error: 'stripe_event_replay_detected', eventId: parsed.id },
         { status: 409 }
@@ -89,7 +90,7 @@ export async function POST(request: Request) {
     const store = await getStore();
 
     if (parsed.type === 'customer.subscription.deleted') {
-      const updated = updateTenantSaasConfig(organizationId, {
+      const updated = await updateTenantSaasConfigAsync(organizationId, {
         planTier: 'starter',
       });
       await store.writeAudit({
@@ -115,7 +116,7 @@ export async function POST(request: Request) {
     }
 
     const targetPlanTier = obj.metadata?.planTier ?? 'growth';
-    const updated = updateTenantSaasConfig(organizationId, {
+    const updated = await updateTenantSaasConfigAsync(organizationId, {
       planTier: targetPlanTier,
     });
 

@@ -3,13 +3,13 @@ import { z } from 'zod';
 import { getAuthContext } from '../../../lib/auth/session';
 import { assertPermission } from '../../../lib/auth/rbac';
 import {
-  getTenantSaasConfig,
-  updateTenantSaasConfig,
-  createGatewayApiKey,
-  revokeGatewayApiKey,
+  getTenantSaasConfigAsync,
+  updateTenantSaasConfigAsync,
+  createGatewayApiKeyAsync,
+  revokeGatewayApiKeyAsync,
   dispatchGovernanceWebhookAlert,
 } from '../../../lib/security/vault';
-import { checkRateLimit } from '../../../lib/security/rate-limit';
+import { checkRateLimitAsync } from '../../../lib/security/rate-limit';
 import {
   assertCsrfOrigin,
   sanitizeApiError,
@@ -40,8 +40,8 @@ const SettingsPostSchema = z
   })
   .strict();
 
-function sanitizeConfigForClient(organizationId: string, usedRunsCount: number) {
-  const cfg = getTenantSaasConfig(organizationId);
+async function sanitizeConfigForClient(organizationId: string, usedRunsCount: number) {
+  const cfg = await getTenantSaasConfigAsync(organizationId);
   return {
     organizationId: cfg.organizationId,
     organizationName: cfg.organizationName,
@@ -86,7 +86,7 @@ export async function GET() {
     const ctx = await getAuthContext();
     assertPermission(ctx, 'agent:read');
 
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitAsync(
       {
         userId: ctx.userId,
         organizationId: ctx.organizationId,
@@ -99,7 +99,7 @@ export async function GET() {
     }
 
     const usedRuns = await countOrganizationRuns(ctx);
-    return NextResponse.json(sanitizeConfigForClient(ctx.organizationId, usedRuns));
+    return NextResponse.json(await sanitizeConfigForClient(ctx.organizationId, usedRuns));
   } catch (e) {
     const msg = sanitizeApiError(e, 'Failed to load settings');
     const status = msg.startsWith('Unauthorized')
@@ -118,7 +118,7 @@ export async function POST(request: Request) {
     // Enforce administrative RBAC permission (fixes ACH-02 BFLA)
     assertPermission(ctx, 'policy:write');
 
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitAsync(
       {
         userId: ctx.userId,
         organizationId: ctx.organizationId,
@@ -146,7 +146,7 @@ export async function POST(request: Request) {
     const usedRuns = await countOrganizationRuns(ctx);
 
     if (body.action === 'create_key') {
-      const created = createGatewayApiKey(
+      const created = await createGatewayApiKeyAsync(
         ctx.organizationId,
         body.keyName ?? 'External Agent Key'
       );
@@ -162,12 +162,12 @@ export async function POST(request: Request) {
       return NextResponse.json({
         createdKey: created.rawKey,
         record: created.record,
-        config: sanitizeConfigForClient(ctx.organizationId, usedRuns),
+        config: await sanitizeConfigForClient(ctx.organizationId, usedRuns),
       });
     }
 
     if (body.action === 'revoke_key' && body.keyId) {
-      revokeGatewayApiKey(ctx.organizationId, body.keyId);
+      await revokeGatewayApiKeyAsync(ctx.organizationId, body.keyId);
       await store.writeAudit({
         organizationId: ctx.organizationId,
         actorType: 'user',
@@ -178,7 +178,7 @@ export async function POST(request: Request) {
       });
       return NextResponse.json({
         revoked: true,
-        config: sanitizeConfigForClient(ctx.organizationId, usedRuns),
+        config: await sanitizeConfigForClient(ctx.organizationId, usedRuns),
       });
     }
 
@@ -194,7 +194,7 @@ export async function POST(request: Request) {
       });
       return NextResponse.json({
         webhookTest: res,
-        config: sanitizeConfigForClient(ctx.organizationId, usedRuns),
+        config: await sanitizeConfigForClient(ctx.organizationId, usedRuns),
       });
     }
 
@@ -210,7 +210,7 @@ export async function POST(request: Request) {
       }
     }
 
-    updateTenantSaasConfig(ctx.organizationId, {
+    await updateTenantSaasConfigAsync(ctx.organizationId, {
       organizationName: body.organizationName,
       secrets: body.secrets,
     });
@@ -231,7 +231,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       updated: true,
-      config: sanitizeConfigForClient(ctx.organizationId, usedRuns),
+      config: await sanitizeConfigForClient(ctx.organizationId, usedRuns),
     });
   } catch (e) {
     const msg = sanitizeApiError(e, 'Failed to update settings');

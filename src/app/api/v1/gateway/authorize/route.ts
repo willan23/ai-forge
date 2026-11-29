@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthContext } from '../../../../../lib/auth/session';
-import { validateGatewayApiKey } from '../../../../../lib/security/vault';
-import { checkRateLimit } from '../../../../../lib/security/rate-limit';
+import { validateGatewayApiKeyAsync } from '../../../../../lib/security/vault';
+import { checkRateLimitAsync } from '../../../../../lib/security/rate-limit';
 import { sanitizeApiError } from '../../../../../lib/security/http-guards';
 import { authorizeExternalAgentActionService } from '../../../../../lib/services/platform';
 import { getStore } from '../../../../../lib/store';
@@ -28,7 +28,7 @@ async function resolveGatewayAuthContext(request: Request): Promise<AuthContext>
   const authHeader = request.headers.get('authorization');
   if (authHeader?.startsWith('Bearer aiforge_live_')) {
     const token = authHeader.slice('Bearer '.length).trim();
-    const record = validateGatewayApiKey(token);
+    const record = await validateGatewayApiKeyAsync(token);
     if (!record) {
       throw new Error('Unauthorized: Invalid or revoked AI Forge Gateway API Key');
     }
@@ -49,7 +49,7 @@ async function resolveGatewayAuthContext(request: Request): Promise<AuthContext>
 export async function POST(request: Request) {
   try {
     const ctx = await resolveGatewayAuthContext(request);
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitAsync(
       {
         userId: ctx.userId,
         organizationId: ctx.organizationId,

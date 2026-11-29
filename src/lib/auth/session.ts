@@ -3,7 +3,7 @@ import { authOptions } from './config';
 import type { AuthContext } from './rbac';
 import { DEMO_ORG, DEMO_WORKSPACE } from '../../fixtures/demo-agents';
 import { getStore } from '../store';
-import { getActiveUserSessionState } from './users';
+import { getActiveUserSessionStateAsync } from './users';
 
 export type { AuthContext };
 
@@ -40,7 +40,7 @@ export async function getAuthContext(): Promise<AuthContext> {
       }
       let effectiveRole = (user.role as AuthContext['role']) ?? 'viewer';
       if (user.id) {
-        const liveState = getActiveUserSessionState(user.id);
+        const liveState = await getActiveUserSessionStateAsync(user.id);
         if (liveState) {
           if (
             !liveState.active ||

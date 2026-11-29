@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { registerOrganizationAndAdminUser } from '../../../../lib/auth/users';
-import { checkRateLimit } from '../../../../lib/security/rate-limit';
+import { checkRateLimitAsync } from '../../../../lib/security/rate-limit';
 import {
   assertCsrfOrigin,
   getTrustedClientIp,
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   try {
     assertCsrfOrigin(request);
     const clientIp = getTrustedClientIp(request);
-    const rl = checkRateLimit(
+    const rl = await checkRateLimitAsync(
       {
         userId: clientIp,
         organizationId: 'public_registration',

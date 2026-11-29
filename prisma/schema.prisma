@@ -23,6 +23,9 @@ model Organization {
   workspaces       Workspace[]
   auditLogs        AuditLog[]
   approvalRequests ApprovalRequest[]
+  tenantUsers      TenantUser[]
+  vaultConfig      TenantVaultConfig?
+  gatewayApiKeys   GatewayApiKey[]
 
   @@index([slug])
 }
@@ -351,4 +354,78 @@ model AuditLog {
   @@index([organizationId, timestamp])
   @@index([actorId])
   @@index([targetType, targetId])
+}
+
+// ─── SaaS Multi-Tenant Auth, BYOK Vault, Gateway Keys, Anti-Replay & Rate Limits ───
+
+model TenantUser {
+  id                   String    @id @default(cuid())
+  email                String    @unique
+  name                 String
+  role                 String    @default("viewer")
+  organizationId       String
+  organizationName     String
+  saltHex              String
+  passwordHashHex      String
+  tokenVersion         Int       @default(1)
+  mfaEnabled           Boolean   @default(false)
+  mfaSecretJson        Json?
+  mfaPendingSecretJson Json?
+  oidcSubject          String?
+  status               String    @default("active") // active | invited | revoked
+  createdAt            DateTime  @default(now())
+  lastLoginAt          DateTime?
+  updatedAt            DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@index([oidcSubject])
+}
+
+model TenantVaultConfig {
+  organizationId   String   @id
+  organizationName String
+  planTier         String   @default("starter") // starter | growth | enterprise
+  monthlyRunQuota  Int      @default(100)
+  secretsJson      Json
+  updatedAt        DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model GatewayApiKey {
+  id             String    @id
+  organizationId String
+  name           String
+  prefix         String
+  keyHashSha256  String    @unique
+  scopesJson     Json
+  createdAt      DateTime  @default(now())
+  lastUsedAt     DateTime?
+  revoked        Boolean   @default(false)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, revoked])
+}
+
+model ProcessedWebhookEvent {
+  id             String   @id
+  provider       String   // stripe | github
+  organizationId String?
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  @@index([expiresAt])
+  @@index([provider, organizationId])
+}
+
+model RateLimitEntry {
+  limitKey  String   @id
+  count     Int      @default(1)
+  resetAt   DateTime
+  updatedAt DateTime @updatedAt
+
+  @@index([resetAt])
 }

@@ -12,7 +12,10 @@
 
 import type { ModelAdapter, ModelAdapterInput, ModelAdapterOutput } from './interface';
 import { DeterministicDemoModelAdapter } from './demo';
-import { getDecryptedTenantSecret } from '../../security/vault';
+import {
+  getDecryptedTenantSecret,
+  getDecryptedTenantSecretAsync,
+} from '../../security/vault';
 
 export interface LiveProviderInfo {
   configured: boolean;
@@ -91,14 +94,42 @@ export class LiveLlmModelAdapter implements ModelAdapter {
   }
 
   async analyze(input: ModelAdapterInput): Promise<ModelAdapterOutput> {
-    const providerInfo = resolveLiveLlmProvider(this.organizationId);
+    const [vaultOpenAi, vaultNvidia, vaultGemini] = await Promise.all([
+      getDecryptedTenantSecretAsync(this.organizationId, 'openaiApiKey'),
+      getDecryptedTenantSecretAsync(this.organizationId, 'nvidiaApiKey'),
+      getDecryptedTenantSecretAsync(this.organizationId, 'geminiApiKey'),
+    ]);
+
     const apiKey =
-      getDecryptedTenantSecret(this.organizationId, 'openaiApiKey') ??
-      getDecryptedTenantSecret(this.organizationId, 'nvidiaApiKey') ??
-      getDecryptedTenantSecret(this.organizationId, 'geminiApiKey') ??
+      vaultOpenAi ??
+      vaultNvidia ??
+      vaultGemini ??
       process.env.OPENAI_API_KEY ??
       process.env.NVIDIA_API_KEY ??
       process.env.GEMINI_API_KEY;
+
+    const providerInfo: LiveProviderInfo = vaultNvidia
+      ? {
+          configured: true,
+          provider: 'nvidia-nim',
+          model: process.env.AI_FORGE_MODEL ?? 'meta/llama-3.3-70b-instruct',
+          endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+        }
+      : vaultGemini
+        ? {
+            configured: true,
+            provider: 'gemini',
+            model: process.env.AI_FORGE_MODEL ?? 'gemini-2.5-flash',
+            endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+          }
+        : vaultOpenAi
+          ? {
+              configured: true,
+              provider: 'openai',
+              model: process.env.AI_FORGE_MODEL ?? 'gpt-4o-mini',
+              endpoint: 'https://api.openai.com/v1/chat/completions',
+            }
+          : resolveLiveLlmProvider(this.organizationId);
 
     // In unit tests (VITEST) or when no API key is configured, use deterministic analyzer
     if (!providerInfo.configured || !apiKey || process.env.VITEST) {
