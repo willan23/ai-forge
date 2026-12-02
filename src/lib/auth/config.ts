@@ -34,7 +34,6 @@ export function resolveAuthSecret(): string {
   const configured = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET;
   if (
     process.env.NODE_ENV === 'production' &&
-    process.env.AI_FORGE_ALLOW_DEMO_AUTH !== '1' &&
     (!configured || configured === 'dev-only-change-me' || configured.length < 16)
   ) {
     throw new Error(
@@ -43,46 +42,6 @@ export function resolveAuthSecret(): string {
   }
   return configured ?? 'dev-only-change-me-local-development-secret';
 }
-
-const DEMO_USERS: Record<
-  string,
-  {
-    passwordHashHex: string;
-    id: string;
-    name: string;
-    role: string;
-    organizationId: string;
-  }
-> = {
-  'ciso@wgf.security': {
-    passwordHashHex: hashPasswordScrypt('WgfSec!2026'),
-    id: 'user_admin_demo',
-    name: 'Enterprise CISO (Admin)',
-    role: 'admin',
-    organizationId: 'org_demo_wgf',
-  },
-  'secops@wgf.security': {
-    passwordHashHex: hashPasswordScrypt('WgfOps!2026'),
-    id: 'user_operator_demo',
-    name: 'SecOps Lead (Operator)',
-    role: 'operator',
-    organizationId: 'org_demo_wgf',
-  },
-  'admin@demo.local': {
-    passwordHashHex: hashPasswordScrypt('demo-admin'),
-    id: 'user_admin_demo',
-    name: 'Enterprise CISO (Admin)',
-    role: 'admin',
-    organizationId: 'org_demo_wgf',
-  },
-  'operator@demo.local': {
-    passwordHashHex: hashPasswordScrypt('demo-operator'),
-    id: 'user_operator_demo',
-    name: 'SecOps Lead (Operator)',
-    role: 'operator',
-    organizationId: 'org_demo_wgf',
-  },
-};
 
 export function buildAuthProviders(): NextAuthOptions['providers'] {
   const providers: NextAuthOptions['providers'] = [
@@ -98,7 +57,6 @@ export function buildAuthProviders(): NextAuthOptions['providers'] {
 
         const normalizedEmail = credentials.email.toLowerCase().trim();
 
-        // 1. Check real registered / invited tenant users first (works in all environments)
         let registered = null;
         try {
           registered = await authenticateRegisteredUserAsync(
@@ -109,96 +67,35 @@ export function buildAuthProviders(): NextAuthOptions['providers'] {
         } catch (err) {
           const msg = err instanceof Error ? err.message : '';
           if (msg === 'mfa_required' || msg === 'invalid_mfa_code') {
-            if (msg === 'invalid_mfa_code') {
-              try {
-                const store = await getStore();
-                await store.writeAudit({
-                  organizationId: 'org_demo_wgf',
-                  actorType: 'user',
-                  actorId: normalizedEmail.slice(0, 64),
-                  action: 'auth.mfa_failed',
-                  targetType: 'session',
-                  metadataJson: { reason: 'invalid_mfa_code' },
-                });
-              } catch {
-                // Ignore audit failure
-              }
-            }
             throw new Error(msg);
           }
           throw err;
         }
 
-        if (registered) {
-          try {
-            const store = await getStore();
-            await store.writeAudit({
-              organizationId: registered.organizationId,
-              actorType: 'user',
-              actorId: registered.id,
-              action: 'auth.login_succeeded',
-              targetType: 'session',
-              metadataJson: { role: registered.role, mfaEnabled: registered.mfaEnabled },
-            });
-          } catch {
-            // Ignore audit failure
-          }
-          return {
-            id: registered.id,
-            email: registered.email,
-            name: registered.name,
-            role: registered.role,
-            organizationId: registered.organizationId,
-            tokenVersion: registered.tokenVersion ?? 1,
-          };
-        }
-
-        // 2. Block fallback demo credentials in production unless explicitly permitted for sandbox
-        if (
-          process.env.NODE_ENV === 'production' &&
-          process.env.AI_FORGE_ALLOW_DEMO_AUTH !== '1'
-        ) {
-          return null;
-        }
-
-        const user = DEMO_USERS[normalizedEmail];
-        if (!user || !verifyPasswordScrypt(credentials.password, user.passwordHashHex)) {
-          try {
-            const store = await getStore();
-            await store.writeAudit({
-              organizationId: 'org_demo_wgf',
-              actorType: 'user',
-              actorId: normalizedEmail.slice(0, 64),
-              action: 'auth.login_failed',
-              targetType: 'session',
-              metadataJson: { reason: 'invalid_credentials' },
-            });
-          } catch {
-            // Ignore audit failure during auth
-          }
+        if (!registered) {
           return null;
         }
 
         try {
           const store = await getStore();
           await store.writeAudit({
-            organizationId: user.organizationId,
+            organizationId: registered.organizationId,
             actorType: 'user',
-            actorId: user.id,
+            actorId: registered.id,
             action: 'auth.login_succeeded',
             targetType: 'session',
-            metadataJson: { role: user.role },
+            metadataJson: { role: registered.role, mfaEnabled: registered.mfaEnabled },
           });
         } catch {
           // Ignore audit failure
         }
-
         return {
-          id: user.id,
-          email: normalizedEmail,
-          name: user.name,
-          role: user.role,
-          organizationId: user.organizationId,
+          id: registered.id,
+          email: registered.email,
+          name: registered.name,
+          role: registered.role,
+          organizationId: registered.organizationId,
+          tokenVersion: registered.tokenVersion ?? 1,
         };
       },
     }),

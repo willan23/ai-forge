@@ -24,10 +24,10 @@ export interface LiveProviderInfo {
   endpoint: string;
 }
 
-export function resolveLiveLlmProvider(organizationId = 'org_demo_wgf'): LiveProviderInfo {
-  const vaultOpenAi = getDecryptedTenantSecret(organizationId, 'openaiApiKey');
-  const vaultNvidia = getDecryptedTenantSecret(organizationId, 'nvidiaApiKey');
-  const vaultGemini = getDecryptedTenantSecret(organizationId, 'geminiApiKey');
+export function resolveLiveLlmProvider(organizationId = ''): LiveProviderInfo {
+  const vaultOpenAi = organizationId ? getDecryptedTenantSecret(organizationId, 'openaiApiKey') : null;
+  const vaultNvidia = organizationId ? getDecryptedTenantSecret(organizationId, 'nvidiaApiKey') : null;
+  const vaultGemini = organizationId ? getDecryptedTenantSecret(organizationId, 'geminiApiKey') : null;
   const vaultKey = vaultOpenAi ?? vaultNvidia ?? vaultGemini;
   if (vaultKey) {
     if (vaultNvidia || vaultKey.startsWith('nvapi-')) {
@@ -89,7 +89,7 @@ export class LiveLlmModelAdapter implements ModelAdapter {
   private readonly fallback = new DeterministicDemoModelAdapter();
   private readonly organizationId: string;
 
-  constructor(organizationId = 'org_demo_wgf') {
+  constructor(organizationId = '') {
     this.organizationId = organizationId;
   }
 

@@ -42,7 +42,10 @@ export async function POST(request: Request) {
     const organizationId =
       request.headers.get('x-aiforge-organization-id')?.trim() ||
       reqUrl.searchParams.get('organizationId')?.trim() ||
-      'org_demo_wgf';
+      '';
+    if (!organizationId) {
+      return NextResponse.json({ error: 'missing_organization_id' }, { status: 400 });
+    }
 
     const rl = await checkRateLimitAsync(
       {

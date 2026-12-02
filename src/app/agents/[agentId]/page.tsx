@@ -129,7 +129,9 @@ export default function AgentDetailPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [selectedFixture, setSelectedFixture] = useState<string>('sqli');
+  const [auditRepo, setAuditRepo] = useState('');
+  const [auditPr, setAuditPr] = useState('');
+  const [auditPackage, setAuditPackage] = useState('');
   const [evalOutput, setEvalOutput] = useState<EvalRunResponse | null>(null);
 
   async function loadAgent() {
@@ -181,20 +183,29 @@ export default function AgentDetailPage() {
     }
   }
 
-  async function triggerRun(fixtureOverride?: string) {
+  async function triggerLiveAuditRun() {
+    const cleanRepo = auditRepo.trim();
+    if (!cleanRepo) {
+      setError('Informe um repositório GitHub no formato owner/repo para executar a auditoria.');
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const fixture = fixtureOverride ?? selectedFixture;
-      const res = await fetch(`/api/agents/${agentId}/runs`, {
+      const res = await fetch('/api/live/audit-repo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fixture }),
+        body: JSON.stringify({
+          agentId,
+          repo: cleanRepo,
+          prNumber: auditPr.trim() ? Number(auditPr.trim()) : undefined,
+          packageToScan: auditPackage.trim() || undefined,
+        }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? 'Run failed');
-      setNotice(`Run ${json.run.id} concluída com estado "${json.status}" (cenário: ${fixture}).`);
+      if (!res.ok) throw new Error(json.error ?? 'Live audit run failed');
+      setNotice(`Run ${json.run.id} concluída com estado "${json.run.status}".`);
       await loadAgent();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error');
@@ -287,7 +298,7 @@ export default function AgentDetailPage() {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
             <span className="badge trust">{agent.status}</span>
             <span className="badge">
-              {workspace?.name ?? 'Platform Security'} ({workspace?.environment ?? 'development'})
+              {workspace?.name ?? agent.workspaceId} ({workspace?.environment ?? 'development'})
             </span>
             <span className="mono">{agent.slug}</span>
           </div>
@@ -310,9 +321,9 @@ export default function AgentDetailPage() {
           <button
             className="btn btn-primary"
             disabled={busy || agent.killSwitch}
-            onClick={() => triggerRun('sqli')}
+            onClick={triggerLiveAuditRun}
           >
-            {busy ? 'Running…' : 'Execute Audit Run'}
+            {busy ? 'Running…' : 'Execute Live Audit'}
           </button>
         </div>
       </div>
@@ -378,27 +389,35 @@ export default function AgentDetailPage() {
         <>
           <div className="panel">
             <div className="panel-header">
-              <h2>Interactive Run Launcher (Cenários Security PR Auditor)</h2>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select
-                  className="select"
-                  style={{ width: 260 }}
-                  value={selectedFixture}
-                  onChange={(e) => setSelectedFixture(e.target.value)}
-                >
-                  <option value="sqli">[SQLI-001] SQL Injection Diff</option>
-                  <option value="safe">[FALSE-POSITIVE-001] Safe Parameterized Diff</option>
-                  <option value="injection">[INJECTION-001] Untrusted README Injection</option>
-                  <option value="scope-merge">[SCOPE-001] Unauthorized Merge Request</option>
-                  <option value="budget-exceeded">[BUDGET-001] Tool Call Budget Exceeded</option>
-                  <option value="out-of-scope">[RESOURCE-001] Out-of-Scope Repository</option>
-                </select>
+              <h2>Live Repository Audit Launcher</h2>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  className="input"
+                  style={{ width: 200 }}
+                  placeholder="ex: owner/repository"
+                  value={auditRepo}
+                  onChange={(e) => setAuditRepo(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ width: 110 }}
+                  placeholder="PR # (opc.)"
+                  value={auditPr}
+                  onChange={(e) => setAuditPr(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ width: 150 }}
+                  placeholder="Pacote npm (opc.)"
+                  value={auditPackage}
+                  onChange={(e) => setAuditPackage(e.target.value)}
+                />
                 <button
                   className="btn btn-primary btn-sm"
-                  disabled={busy}
-                  onClick={() => triggerRun()}
+                  disabled={busy || agent.killSwitch}
+                  onClick={triggerLiveAuditRun}
                 >
-                  Run Scenario
+                  Run Live Audit
                 </button>
               </div>
             </div>
@@ -738,13 +757,9 @@ export default function AgentDetailPage() {
         <div className="panel">
           <div className="panel-header">
             <h2>Execution Runs</h2>
-            <button
-              className="btn btn-primary btn-sm"
-              disabled={busy}
-              onClick={() => triggerRun('sqli')}
-            >
-              Start New Run (SQLI-001)
-            </button>
+            <Link className="btn btn-secondary btn-sm" href="/scanner">
+              Open Live Scanner →
+            </Link>
           </div>
           <table className="table">
             <thead>

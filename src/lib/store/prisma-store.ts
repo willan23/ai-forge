@@ -99,6 +99,10 @@ export class PrismaStore implements ForgeStore {
   }
 
   async ensureSeed(): Promise<void> {
+    // Only seed deterministic demo fixtures during isolated Vitest unit test runs.
+    if (!process.env.VITEST) {
+      return;
+    }
     this.workspaceOrgMap.set(DEMO_WORKSPACE.id, DEMO_ORG.id);
     this.agentOrgMap.set(getDemoAgent().id, DEMO_ORG.id);
 

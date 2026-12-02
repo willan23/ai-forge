@@ -30,6 +30,7 @@ import {
 } from '../../src/lib/billing/stripe';
 import { resetMemoryStore } from '../../src/lib/store';
 import { resetVaultForTests } from '../../src/lib/security/vault';
+import { generateExecutiveAuditReportService } from '../../src/lib/services/platform';
 import type { AuthContext } from '../../src/lib/auth/rbac';
 
 describe('Enterprise MFA, OIDC SSO, RGPD Account Controls & Persistence Schema', () => {
@@ -191,8 +192,17 @@ describe('Enterprise MFA, OIDC SSO, RGPD Account Controls & Persistence Schema',
     });
     expect(denied).toBeNull();
 
-    // Auto-provision when explicitly enabled, always as least-privilege viewer
+    // Auto-provision without explicit OIDC_DEFAULT_ORG_ID fails closed (no demo org fallback)
     process.env.OIDC_AUTO_PROVISION = '1';
+    const noOrgDenied = await resolveOrProvisionOidcUser({
+      email: 'sso.user@corp.pt',
+      name: 'SSO User',
+      oidcSubject: 'sub-002',
+    });
+    expect(noOrgDenied).toBeNull();
+
+    // Auto-provision when explicitly enabled with OIDC_DEFAULT_ORG_ID, always as least-privilege viewer
+    process.env.OIDC_DEFAULT_ORG_ID = 'org_demo_wgf';
     const provisioned = await resolveOrProvisionOidcUser({
       email: 'sso.user@corp.pt',
       name: 'SSO User',
@@ -322,5 +332,45 @@ describe('Enterprise MFA, OIDC SSO, RGPD Account Controls & Persistence Schema',
     );
     expect(prismaStoreSrc).toContain('withTenantRls');
     expect(prismaStoreSrc).toContain('withSystemAuthRls');
+  });
+
+  it('eliminates demo users, demo API endpoint, and fake auto-seeded reports from production code', async () => {
+    const reg = await registerOrganizationAndAdminUser({
+      name: 'Sofia Almeida',
+      email: 'sofia@clean-tenant.pt',
+      password: 'CleanTenant!2026',
+      organizationName: 'Clean Tenant Lda',
+    });
+
+    const tenantCtx: AuthContext = {
+      userId: reg.user.id,
+      email: reg.user.email,
+      organizationId: reg.organization.id,
+      workspaceIds: [reg.workspaceId],
+      role: 'admin',
+    };
+
+    const reportRes = await generateExecutiveAuditReportService(tenantCtx, 'latest');
+    expect(reportRes.report).toBeNull();
+    expect(reportRes.availableRuns).toEqual([]);
+    expect(reportRes.empty).toBe(true);
+
+    const demoRoutePath = path.join(
+      process.cwd(),
+      'src',
+      'app',
+      'api',
+      'demo',
+      'run-security-audit',
+      'route.ts'
+    );
+    expect(fs.existsSync(demoRoutePath)).toBe(false);
+
+    const authConfigSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src', 'lib', 'auth', 'config.ts'),
+      'utf8'
+    );
+    expect(authConfigSrc).not.toContain('DEMO_USERS');
+    expect(authConfigSrc).not.toContain('@demo.local');
   });
 });

@@ -51,13 +51,16 @@ export async function getAuthContext(): Promise<AuthContext> {
           effectiveRole = liveState.role;
         }
       }
-      const orgId = user.organizationId ?? DEMO_ORG.id;
-      let workspaceIds = [DEMO_WORKSPACE.id];
+      const orgId = user.organizationId;
+      if (!orgId) {
+        throw new Error('Unauthorized: missing organization scope');
+      }
+      let workspaceIds: string[] = [];
       try {
         const store = await getStore();
         await store.ensureSeed();
         let workspaces = await store.listWorkspaces(orgId);
-        if (workspaces.length === 0 && orgId !== DEMO_ORG.id) {
+        if (workspaces.length === 0) {
           await store.provisionOrganization({
             id: orgId,
             name: user.name ?? 'Enterprise Organization',
@@ -83,17 +86,14 @@ export async function getAuthContext(): Promise<AuthContext> {
       };
     }
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith('Unauthorized: session revoked')) {
+    if (err instanceof Error && err.message.startsWith('Unauthorized')) {
       throw err;
     }
-    // next-auth may fail without NEXTAUTH_URL in unit tests — fall through to environment check
+    // next-auth may fail without NEXTAUTH_URL in unit tests — fall through to Vitest check
   }
 
-  const isProd = process.env.NODE_ENV === 'production';
-  const requireAuth = process.env.AI_FORGE_REQUIRE_AUTH === '1';
-  const allowDemoInProd = process.env.AI_FORGE_ALLOW_DEMO_AUTH === '1';
-
-  if (requireAuth || (isProd && !allowDemoInProd)) {
+  // Strictly fail closed outside isolated Vitest unit tests
+  if (!process.env.VITEST || process.env.AI_FORGE_REQUIRE_AUTH === '1') {
     throw new Error('Unauthorized: valid session required');
   }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import type { ExecutiveAuditReport } from '../../lib/domain/reports/executive-audit-report';
 
 interface AvailableRunItem {
@@ -115,6 +116,23 @@ export default function ExecutiveReportsPage() {
 
       {loading && !report && (
         <div className="panel">Generating cryptographic compliance certificate…</div>
+      )}
+
+      {!loading && !report && !error && (
+        <div className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">Ainda não existem execuções auditadas neste tenant</h2>
+              <p className="panel-subtitle">
+                Execute uma auditoria real no Live Scanner (GitHub + OSV.dev) ou via Universal Agent
+                Gateway SDK para gerar o seu Certificado Executivo assinado com Ed25519 + SHA-256.
+              </p>
+            </div>
+            <Link href="/scanner" className="btn btn-primary btn-sm">
+              Abrir Live Scanner →
+            </Link>
+          </div>
+        </div>
       )}
 
       {report && (

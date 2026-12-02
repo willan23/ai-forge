@@ -38,7 +38,8 @@ describe('SaaS Tenant Vault, Universal Agent Gateway & Executive Audit Reports',
   it('stores encrypted BYOK secrets per tenant and updates plan quotas', () => {
     const orgId = 'org_acme_test';
     const initial = getTenantSaasConfig(orgId);
-    expect(initial.planTier).toBe('enterprise');
+    expect(initial.planTier).toBe('starter');
+    expect(initial.monthlyRunQuota).toBe(100);
 
     const updated = updateTenantSaasConfig(orgId, {
       organizationName: 'FinTech Global Corp',
@@ -162,10 +163,11 @@ describe('SaaS Tenant Vault, Universal Agent Gateway & Executive Audit Reports',
     expect(sealed.evidenceBundle.integrity.signature).toBeTruthy();
 
     const execReport = await generateExecutiveAuditReportService(ctx, sealed.run.id);
-    expect(execReport.report.run.id).toBe('ext_run_unit_test_01');
-    expect(execReport.report.governanceScore.overallScore).toBeGreaterThanOrEqual(95);
-    expect(execReport.report.governanceScore.grade).toBe('A+');
-    expect(execReport.report.cryptographicCertificate.verified).toBe(true);
-    expect(execReport.report.complianceMatrix.length).toBe(8);
+    expect(execReport.report).not.toBeNull();
+    expect(execReport.report!.run.id).toBe('ext_run_unit_test_01');
+    expect(execReport.report!.governanceScore.overallScore).toBeGreaterThanOrEqual(95);
+    expect(execReport.report!.governanceScore.grade).toBe('A+');
+    expect(execReport.report!.cryptographicCertificate.verified).toBe(true);
+    expect(execReport.report!.complianceMatrix.length).toBe(8);
   });
 });

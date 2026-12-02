@@ -31,7 +31,7 @@ export function Sidebar({ pathname = '/' }: { pathname?: string }) {
             v0.2.0 · Hardened
           </span>
         </div>
-        <div className="brand-sub">WGF · Trust · Release · Evidence</div>
+        <div className="brand-sub">Trust · Release · Evidence · Enterprise</div>
       </div>
 
       <div>

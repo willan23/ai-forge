@@ -44,8 +44,8 @@ interface TeamMemberItem {
 
 export default function SaasSettingsPage() {
   const [config, setConfig] = useState<TenantSettingsResponse | null>(null);
-  const [orgName, setOrgName] = useState('WGF Enterprise Security');
-  const [planTier, setPlanTier] = useState<'starter' | 'growth' | 'enterprise'>('enterprise');
+  const [orgName, setOrgName] = useState('');
+  const [planTier, setPlanTier] = useState<'starter' | 'growth' | 'enterprise'>('starter');
 
   // BYOK Secret inputs
   const [githubToken, setGithubToken] = useState('');
@@ -56,7 +56,7 @@ export default function SaasSettingsPage() {
   const [githubWebhookSecret, setGithubWebhookSecret] = useState('');
 
   // API key generator
-  const [newKeyName, setNewKeyName] = useState('Production LangChain / CrewAI Agent');
+  const [newKeyName, setNewKeyName] = useState('');
   const [newlyCreatedRawKey, setNewlyCreatedRawKey] = useState<string | null>(null);
 
   // Team & RBAC Management
@@ -64,13 +64,13 @@ export default function SaasSettingsPage() {
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'operator' | 'auditor' | 'viewer'>('operator');
-  const [invitePassword, setInvitePassword] = useState('SecOps-2026!');
+  const [invitePassword, setInvitePassword] = useState('');
 
   // Interactive External Agent Gateway Tester
   const [gwCapability, setGwCapability] = useState('github-pr-reader');
   const [gwAction, setGwAction] = useState('pull-request:read');
   const [gwEffect, setGwEffect] = useState<'read' | 'write'>('read');
-  const [gwResource, setGwResource] = useState('org-approved/payments-api');
+  const [gwResource, setGwResource] = useState('');
   const [gwResponse, setGwResponse] = useState<Record<string, unknown> | null>(null);
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -176,7 +176,7 @@ export default function SaasSettingsPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'create_key',
-        keyName: newKeyName,
+        keyName: newKeyName.trim() || undefined,
       }),
     });
     const data = await res.json();
@@ -532,7 +532,7 @@ export default function SaasSettingsPage() {
               <input
                 value={orgName}
                 onChange={(e) => setOrgName(e.target.value)}
-                placeholder="WGF Enterprise Security"
+                placeholder="Nome da sua organização"
               />
             </label>
 
@@ -644,6 +644,7 @@ export default function SaasSettingsPage() {
           <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
             <input
               aria-label="New API Key Name"
+              placeholder="ex: Production Agent Gateway Key"
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
               style={{
@@ -759,7 +760,11 @@ export default function SaasSettingsPage() {
               </label>
               <label className="field">
                 <span>Target Resource</span>
-                <input value={gwResource} onChange={(e) => setGwResource(e.target.value)} />
+                <input
+                  placeholder="ex: owner/repository"
+                  value={gwResource}
+                  onChange={(e) => setGwResource(e.target.value)}
+                />
               </label>
             </div>
             <button type="button" className="btn btn-secondary" onClick={handleTestGateway}>
@@ -862,7 +867,7 @@ export default function SaasSettingsPage() {
             <label className="field">
               <span>Full Name</span>
               <input
-                placeholder="Carlos Mendes (SecOps)"
+                placeholder="Nome Completo"
                 value={inviteName}
                 onChange={(e) => setInviteName(e.target.value)}
               />
@@ -871,7 +876,7 @@ export default function SaasSettingsPage() {
               <span>Corporate Email</span>
               <input
                 type="email"
-                placeholder="carlos@enterprise.local"
+                placeholder="membro@empresa.com"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
               />
@@ -1013,7 +1018,7 @@ client = AiForgeGatewayClient(
     action="pull-request:read",
     effect="read",
 )
-def analyze_pull_request(resource: str = "org-approved/payments-api"):
+def analyze_pull_request(resource: str = "your-org/your-repo"):
     return {"status": "audited", "repo": resource}
 
 # Seal & sign Ed25519 + SHA-256 EvidenceBundle:

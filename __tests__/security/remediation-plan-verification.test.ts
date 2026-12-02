@@ -79,10 +79,22 @@ describe('Security Audit Remediation Plan Verification (REM-01 through REM-06)',
   it('REM-03: fails closed on unsigned GitHub webhooks, verifies HMAC-SHA256, and blocks replay deliveries', async () => {
     const body = JSON.stringify({ Zen: 'Keep it logically awesome.' });
 
+    // 0. Missing organizationId header/query -> 400 (no demo org fallback)
+    const missingOrgReq = new Request('http://localhost:3000/api/webhooks/github', {
+      method: 'POST',
+      headers: { 'x-github-event': 'ping' },
+      body,
+    });
+    const missingOrgRes = await githubWebhookPost(missingOrgReq);
+    expect(missingOrgRes.status).toBe(400);
+
     // 1. No webhook secret configured -> 401 Fail-Closed
     const unconfiguredReq = new Request('http://localhost:3000/api/webhooks/github', {
       method: 'POST',
-      headers: { 'x-github-event': 'ping' },
+      headers: {
+        'x-github-event': 'ping',
+        'x-aiforge-organization-id': 'org_demo_wgf',
+      },
       body,
     });
     const unconfiguredRes = await githubWebhookPost(unconfiguredReq);
@@ -101,6 +113,7 @@ describe('Security Audit Remediation Plan Verification (REM-01 through REM-06)',
         'x-github-event': 'ping',
         'x-hub-signature-256': sig,
         'x-github-delivery': 'delivery-uuid-001',
+        'x-aiforge-organization-id': 'org_demo_wgf',
       },
       body,
     });
@@ -114,6 +127,7 @@ describe('Security Audit Remediation Plan Verification (REM-01 through REM-06)',
         'x-github-event': 'ping',
         'x-hub-signature-256': sig,
         'x-github-delivery': 'delivery-uuid-001',
+        'x-aiforge-organization-id': 'org_demo_wgf',
       },
       body,
     });

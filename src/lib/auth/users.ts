@@ -143,8 +143,10 @@ function loadUsersMap(): Map<string, TenantUserRecord> {
     return globalUsers.__aiForgeTenantUsers;
   }
   const map = new Map<string, TenantUserRecord>();
-  for (const seed of createDefaultOrgMembers()) {
-    map.set(seed.email.toLowerCase(), seed);
+  if (process.env.VITEST) {
+    for (const seed of createDefaultOrgMembers()) {
+      map.set(seed.email.toLowerCase(), seed);
+    }
   }
 
   if (!process.env.VITEST) {
@@ -154,8 +156,14 @@ function loadUsersMap(): Map<string, TenantUserRecord> {
         const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as TenantUserRecord[];
         if (Array.isArray(parsed)) {
           for (const u of parsed) {
-            if (u && u.email) {
-              map.set(u.email.toLowerCase(), u);
+            const em = u?.email?.toLowerCase();
+            if (
+              em &&
+              u.organizationId !== 'org_demo_wgf' &&
+              !em.endsWith('@wgf.security') &&
+              !em.endsWith('@demo.local')
+            ) {
+              map.set(em, u);
             }
           }
         }
@@ -959,7 +967,10 @@ export async function resolveOrProvisionOidcUser(input: {
     return null;
   }
 
-  const orgId = process.env.OIDC_DEFAULT_ORG_ID?.trim() || 'org_demo_wgf';
+  const orgId = process.env.OIDC_DEFAULT_ORG_ID?.trim();
+  if (!orgId) {
+    return null;
+  }
   const store = await getStore();
   await store.ensureSeed();
   const org = await store.getOrganization(orgId);
@@ -1068,7 +1079,7 @@ export async function deleteUserAccountRgpd(input: {
     if (input.ctx.role !== 'admin' && input.ctx.role !== 'owner') {
       throw new Error('Forbidden: only organization admins can delete an organization');
     }
-    if (input.ctx.organizationId === 'org_demo_wgf') {
+    if (process.env.VITEST && input.ctx.organizationId === 'org_demo_wgf') {
       throw new Error('cannot_delete_demo_organization');
     }
 

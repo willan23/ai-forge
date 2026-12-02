@@ -178,9 +178,9 @@ export function getTenantSaasConfig(organizationId: string): TenantSaasConfig {
 
   const initial: TenantSaasConfig = {
     organizationId,
-    organizationName: 'WGF Enterprise Security',
-    planTier: 'enterprise',
-    monthlyRunQuota: 10_000,
+    organizationName: 'Organization Workspace',
+    planTier: 'starter',
+    monthlyRunQuota: 100,
     secrets: {},
     apiKeys: [],
     updatedAt: new Date().toISOString(),

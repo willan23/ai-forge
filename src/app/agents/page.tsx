@@ -36,9 +36,9 @@ export default function AgentsPage() {
 
   // Create agent form state
   const [showCreate, setShowCreate] = useState(false);
-  const [newName, setNewName] = useState('Security PR Auditor (Staging)');
-  const [newSlug, setNewSlug] = useState('security-pr-auditor-staging');
-  const [newWorkspaceId, setNewWorkspaceId] = useState('ws_demo_staging');
+  const [newName, setNewName] = useState('');
+  const [newSlug, setNewSlug] = useState('');
+  const [newWorkspaceId, setNewWorkspaceId] = useState('');
   const [creating, setCreating] = useState(false);
 
   async function loadAgents(wsFilter?: string) {
@@ -52,7 +52,12 @@ export default function AgentsPage() {
       if (data.error) setError(data.error);
       else {
         setAgents(data.agents ?? []);
-        if (data.workspaces) setWorkspaces(data.workspaces);
+        if (data.workspaces) {
+          setWorkspaces(data.workspaces);
+          if (!newWorkspaceId && data.workspaces[0]?.id) {
+            setNewWorkspaceId(data.workspaces[0].id);
+          }
+        }
         setStoreMode(data.storeMode ?? '—');
       }
     } catch (e) {
@@ -67,7 +72,12 @@ export default function AgentsPage() {
         if (data.error) setError(data.error);
         else {
           setAgents(data.agents ?? []);
-          if (data.workspaces) setWorkspaces(data.workspaces);
+          if (data.workspaces) {
+            setWorkspaces(data.workspaces);
+            if (data.workspaces[0]?.id) {
+              setNewWorkspaceId((prev) => prev || data.workspaces[0].id);
+            }
+          }
           setStoreMode(data.storeMode ?? '—');
         }
       })
@@ -181,6 +191,7 @@ export default function AgentsPage() {
               <span>Agent Name</span>
               <input
                 className="input"
+                placeholder="ex: Security PR Auditor"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 required
@@ -190,6 +201,7 @@ export default function AgentsPage() {
               <span>Agent Slug</span>
               <input
                 className="input"
+                placeholder="ex: security-pr-auditor"
                 value={newSlug}
                 onChange={(e) => setNewSlug(e.target.value)}
                 required
@@ -242,7 +254,7 @@ export default function AgentsPage() {
                   <div className="mono">{agent.slug}</div>
                 </td>
                 <td>
-                  <div>{agent.workspaceName ?? 'Platform Security'}</div>
+                  <div>{agent.workspaceName ?? agent.workspaceId}</div>
                   <span className="mono">{agent.environment ?? 'development'}</span>
                 </td>
                 <td>

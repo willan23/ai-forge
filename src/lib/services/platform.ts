@@ -12,7 +12,7 @@ import {
 import { exportEvidenceBundleJson } from '../domain/evidence/export';
 import { verifyEvidenceBundle } from '../domain/evidence/verify';
 import type { AgentManifest } from '../domain/manifest/schema';
-import { DEMO_WORKSPACE, getDemoAgent } from '../../fixtures/demo-agents';
+import { getDemoAgent } from '../../fixtures/demo-agents';
 import { assertOrganizationAccess, assertPermission, type AuthContext } from '../auth/rbac';
 import { decideApproval } from '../domain/approval/service';
 import { demoAuthContext } from '../auth/session';
@@ -73,7 +73,8 @@ export async function createAgentService(
 ) {
   assertPermission(ctx, 'agent:write');
   const store = await getStore();
-  const workspaceId = input.workspaceId ?? DEMO_WORKSPACE.id;
+  const workspaceId = input.workspaceId ?? ctx.workspaceIds[0];
+  if (!workspaceId) throw new Error('Workspace not found');
   const workspace = await store.getWorkspace(workspaceId);
   if (!workspace) throw new Error('Workspace not found');
   assertOrganizationAccess(ctx, workspace.organizationId);
@@ -934,7 +935,7 @@ export async function getPlatformOverviewService(ctx: AuthContext) {
   return {
     storeMode: resolveEffectiveStoreMode(store.mode),
     currentActor: {
-      userId: ctx.userId === 'user_admin_demo' ? 'ciso@wgf.security' : ctx.userId,
+      userId: ctx.email || ctx.userId,
       role: ctx.role,
       organizationId: ctx.organizationId,
     },
@@ -1035,7 +1036,7 @@ export async function searchEvidenceBundlesService(
           traceId: r.traceId,
           agentId: r.agentId,
           agentName: agent?.name ?? r.agentId,
-          actor: agent?.ownerId ?? 'user_admin_demo',
+          actor: agent?.ownerId ?? ctx.userId,
           releaseId: r.agentReleaseId,
           releaseVersion: release?.version ?? '0.1.0',
           releaseDigest: bundle.releaseDigest,
@@ -1746,14 +1747,12 @@ export async function generateExecutiveAuditReportService(ctx: AuthContext, runI
   }
   allRuns.sort((a, b) => (a.run.startedAt < b.run.startedAt ? 1 : -1));
 
-  // If no run exists yet, execute a default seeded run so the report is always populated
-  if (allRuns.length === 0 && agents[0]) {
-    const seeded = await startRunService(ctx, agents[0].id, {
-      fixture: 'sqli',
-      resource: 'org-approved/payments-api',
-      prNumber: 123,
-    });
-    allRuns.push({ run: seeded.run, agent: agents[0] });
+  if (allRuns.length === 0) {
+    return {
+      report: null,
+      availableRuns: [],
+      empty: true,
+    };
   }
 
   const selected =

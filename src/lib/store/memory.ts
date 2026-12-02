@@ -164,6 +164,12 @@ export class MemoryStore implements ForgeStore {
     if (d.seeded) return;
     if (hydrateFromDisk()) return;
 
+    // In runtime/production (outside Vitest unit tests), never auto-seed fake/demo organizations or agents.
+    if (!process.env.VITEST) {
+      d.seeded = true;
+      return;
+    }
+
     const demo = getDemoAgent();
     const { lockfile, releaseDigest, manifestDigest, policyDigest } = buildLockfile({
       manifest: demo.manifest,

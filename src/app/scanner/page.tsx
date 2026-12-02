@@ -17,7 +17,7 @@ interface HealthStatus {
 }
 
 interface LiveAuditResponse {
-  run: { id: string; status: string };
+  run: { id: string; agentId?: string; status: string };
   release: { id: string; releaseDigest: string; version: string };
   approval?: { id: string };
   github: {
@@ -114,22 +114,22 @@ export default function LiveScannerPage() {
   const [showPublicKey, setShowPublicKey] = useState(false);
 
   // Tab 1: Live Repo Audit
-  const [repo, setRepo] = useState('lodash/lodash');
+  const [repo, setRepo] = useState('');
   const [prNumber, setPrNumber] = useState('');
-  const [pkgToScan, setPkgToScan] = useState('lodash');
-  const [versionToScan, setVersionToScan] = useState('4.17.15');
+  const [pkgToScan, setPkgToScan] = useState('');
+  const [versionToScan, setVersionToScan] = useState('');
   const [auditing, setAuditing] = useState(false);
   const [auditResult, setAuditResult] = useState<LiveAuditResponse | null>(null);
   const [auditError, setAuditError] = useState<string | null>(null);
 
   // Tab 2: Live Intelligence Search
-  const [searchQuery, setSearchQuery] = useState('lodash');
+  const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchItems, setSearchItems] = useState<SearchItem[]>([]);
   const [searchLatency, setSearchLatency] = useState<number | null>(null);
 
   // Tab 3: SSRF-Protected Governed Browser
-  const [browseUrl, setBrowseUrl] = useState('https://osv.dev');
+  const [browseUrl, setBrowseUrl] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const [browseResult, setBrowseResult] = useState<{
     status: string;
@@ -407,7 +407,11 @@ export default function LiveScannerPage() {
                     </span>
                     <Link
                       className="btn btn-primary btn-sm"
-                      href={`/agents/agent_security_pr_auditor/runs/${auditResult.run.id}`}
+                      href={
+                        auditResult.run.agentId
+                          ? `/agents/${auditResult.run.agentId}/runs/${auditResult.run.id}`
+                          : '/evidence'
+                      }
                     >
                       Abrir Run Detail ({auditResult.run.id.slice(0, 14)}…) →
                     </Link>

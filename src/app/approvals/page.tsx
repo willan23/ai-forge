@@ -29,7 +29,7 @@ interface Approval {
 
 export default function ApprovalsPage() {
   const [approvals, setApprovals] = useState<Approval[]>([]);
-  const [reason, setReason] = useState('Approved after human review of draft comment impact.');
+  const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -101,6 +101,7 @@ export default function ApprovalsPage() {
         </label>
         <input
           className="input"
+          placeholder="Justificação obrigatória da decisão HITL (ex: Revisão aprovada pela equipa SecOps)"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           style={{ marginTop: 8 }}
@@ -145,12 +146,7 @@ export default function ApprovalsPage() {
                   <td>
                     <div>
                       <span className="badge">{a.resourceType}</span>{' '}
-                      <Link
-                        className="link-accent mono"
-                        href={`/agents/agent_security_pr_auditor/runs/${a.resourceId}`}
-                      >
-                        {a.resourceId}
-                      </Link>
+                      <span className="mono">{a.resourceId}</span>
                     </div>
                     {a.impactSummary && (
                       <div style={{ color: 'var(--text-secondary)', fontSize: 12, marginTop: 4 }}>

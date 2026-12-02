@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, Suspense, useEffect, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { isSafeCallbackPath } from '../../lib/security/http-guards';
@@ -8,7 +8,14 @@ import { ThreeBackground } from '../../components/three/ThreeBackground';
 import { ThreeDHeroObject } from '../../components/three/ThreeDHeroObject';
 import { TiltCard } from '../../components/three/TiltCard';
 
+const emptySubscribe = () => () => {};
+
 function LoginForm() {
+  const hydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
   const router = useRouter();
   const searchParams = useSearchParams();
   const callbackUrl = isSafeCallbackPath(searchParams.get('callbackUrl'));
@@ -227,7 +234,7 @@ function LoginForm() {
                     empresa na aba acima ou use uma conta do workspace.
                   </p>
 
-                  <form className="login-form" onSubmit={onSubmit}>
+                  <form className="login-form" method="post" onSubmit={onSubmit}>
                     <label className="field">
                       <span>Email Corporativo</span>
                       <input
@@ -276,7 +283,11 @@ function LoginForm() {
                       </div>
                     ) : null}
 
-                    <button className="btn btn-primary" type="submit" disabled={submitting}>
+                    <button
+                      className="btn btn-primary"
+                      type="submit"
+                      disabled={!hydrated || submitting}
+                    >
                       {submitting ? 'A autenticar…' : 'Entrar'}
                     </button>
 
@@ -313,7 +324,7 @@ function LoginForm() {
                     e agente Security PR Auditor pronto a usar.
                   </p>
 
-                  <form className="login-form" onSubmit={onRegisterSubmit}>
+                  <form className="login-form" method="post" onSubmit={onRegisterSubmit}>
                     <label className="field">
                       <span>Seu Nome Completo</span>
                       <input
@@ -377,7 +388,11 @@ function LoginForm() {
                       <div className="login-plan-callout">{regSuccess}</div>
                     ) : null}
 
-                    <button className="btn btn-primary" type="submit" disabled={submitting}>
+                    <button
+                      className="btn btn-primary"
+                      type="submit"
+                      disabled={!hydrated || submitting}
+                    >
                       {submitting ? 'A provisionar Tenant…' : 'Criar Empresa & Entrar'}
                     </button>
                   </form>
